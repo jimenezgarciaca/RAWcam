@@ -1,0 +1,33 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # Pendiente: fijar las acciones por SHA de commit, como en MyLauncher.
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Compilar APK de depuración
+        run: ./gradlew --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rawcam-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
