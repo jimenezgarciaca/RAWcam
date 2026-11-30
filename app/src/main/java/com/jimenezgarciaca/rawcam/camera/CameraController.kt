@@ -46,6 +46,19 @@ private const val PREVIEW_MAX_EXPOSURE_NS = 66_000_000L
 /** Duración mínima de frame del preview (30 fps). */
 private const val PREVIEW_FRAME_NS = 33_333_333L
 
+/**
+ * Media del canal verde (fracción del rango útil del RAW) que la exposición
+ * automática propia considera bien expuesta: unos 3,3 EV por debajo de la
+ * saturación, como el gris medio en una cámara convencional.
+ */
+private const val TARGET_MEAN = 0.10
+
+/** Velocidad más lenta antes de subir el ISO por encima del analógico (1/60 s). */
+private const val HANDHELD_SHUTTER_NS = 16_666_666L
+
+/** Velocidad más lenta que elige la exposición automática (1/15 s). */
+private const val SLOWEST_AUTO_SHUTTER_NS = 66_666_666L
+
 /** Lado de la zona de enfoque, como fracción del ancho del área activa. */
 private const val FOCUS_REGION_FRACTION = 0.12f
 
@@ -111,12 +124,12 @@ class CameraController(private val context: Context) {
     private var lastFrameProduct: Double? = null
 
     /**
-     * Media del verde (fracción del rango) que da el AE con compensación 0.
-     * Se calibra en automático y sirve para medir en vivo con exposición
-     * parcialmente manual.
+     * La exposición automática es propia y se mide sobre el RAW. Al abrir la
+     * cámara se usa el AE del Pixel solo como punto de partida, hasta el
+     * primer análisis.
      */
     @Volatile
-    private var targetMeanFraction = 0.12
+    private var ownAeReady = false
 
     /** Tamaño del buffer del visor, para el focus peaking. */
     @Volatile
@@ -130,6 +143,7 @@ class CameraController(private val context: Context) {
         this.focusPoint = 0.5f to 0.5f
         this.focusLocked = false
         this.focusChosen = false
+        this.ownAeReady = false
         try {
             val map = lens.chars.get(CC.SCALER_STREAM_CONFIGURATION_MAP)
                 ?: throw IllegalStateException("la cámara no informa de tamaños de salida")
@@ -230,28 +244,46 @@ class CameraController(private val context: Context) {
         callback(stats)
     }
 
+    /** Media del verde a medir: alrededor del punto elegido por el usuario o de toda la imagen. */
+    private fun meteringMean(l: Lens, stats: RawStats): Float {
+        if (!focusChosen) return stats.meanFraction
+        val (u, v) = focusPoint
+        val x = if (l.isFront) 1f - u else u
+        val (sx, sy) = when (l.sensorOrientation) {
+            90 -> v to 1f - x
+            180 -> 1f - x to 1f - v
+            270 -> 1f - v to x
+            else -> x to v
+        }
+        return stats.meanAround(sx, sy, radius = 0.1f) ?: stats.meanFraction
+    }
+
+    /**
+     * Exposición automática propia (y medición en vivo con exposición
+     * parcialmente manual): ajusta la exposición × ISO para que la media del
+     * verde del RAW quede en [TARGET_MEAN], corregida por la compensación.
+     */
     private fun updateLiveMetering(stats: RawStats) {
         val s = settings
         val l = lens ?: return
-        if (stats.meanFraction < 0.002f) return
-        val stepEv = l.chars.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
-        val comp = 2.0.pow(s.evSteps * stepEv)
-        if (s.exposureFullyAuto) {
-            // Lo que el AE considera bien expuesto, sin la compensación.
-            if (stats.clippedFraction < 0.02f) {
-                targetMeanFraction = 0.8 * targetMeanFraction + 0.2 * (stats.meanFraction / comp)
-            }
+        if (s.exposureFullyManual) return
+        if (s.exposureFullyAuto && !ownAeReady) {
+            // Primer análisis: a partir de aquí manda la medición propia, desde lo que dio el AE.
+            ownAeReady = true
+            startPreview()
             return
         }
-        if (s.exposureFullyManual) return
+        val stepEv = l.chars.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
+        val comp = 2.0.pow(s.evSteps * stepEv)
+        val mean = meteringMean(l, stats).coerceAtLeast(0.002f)
         val product = frameProducts[stats.timestamp] ?: lastFrameProduct ?: return
         // Exposición × ISO "neutra" (sin compensación) que llevaría la media al objetivo.
-        val needed = product / comp * targetMeanFraction / stats.meanFraction
+        val needed = product / comp * TARGET_MEAN / mean
         val current = metering.exposureNs.toDouble() * metering.iso
         val diffEv = log2(needed / current)
         if (kotlin.math.abs(diffEv) < 0.1) return
         val before = resolveExposure(s, forPreview = true)
-        val damped = current * 2.0.pow(diffEv * 0.5)
+        val damped = current * 2.0.pow(diffEv * 0.6)
         metering = Metering((damped / 100).toLong().coerceAtLeast(1L), 100)
         if (resolveExposure(s, forPreview = true) != before) startPreview()
     }
@@ -393,7 +425,7 @@ class CameraController(private val context: Context) {
                 lastFrameProduct = product
                 res.get(CaptureResult.SENSOR_TIMESTAMP)?.let { frameProducts[it] = product }
             }
-            if (settings.exposureFullyAuto && exposure != null && iso != null) {
+            if (settings.exposureFullyAuto && !ownAeReady && exposure != null && iso != null) {
                 metering = Metering(exposure, iso)
             }
             val now = SystemClock.elapsedRealtime()
@@ -424,9 +456,25 @@ class CameraController(private val context: Context) {
         val stepEv = l?.chars?.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
         val m = metering
         val product = m.exposureNs.toDouble() * m.iso * 2.0.pow(s.evSteps * stepEv)
-        var exposure = if (s.shutterAuto) product / s.iso else s.exposureNs.toDouble()
+        var exposure: Double
+        var iso: Double
+        if (s.exposureFullyAuto) {
+            // Programa: ISO mínimo hasta 1/60 s; después ISO hasta el máximo analógico;
+            // después velocidad hasta 1/15 s; por último, ISO digital.
+            val isoMin = isoRange?.lower?.toDouble() ?: 100.0
+            val analog = (l?.maxAnalogIso ?: isoRange?.upper)?.toDouble() ?: 800.0
+            exposure = (product / isoMin).coerceAtMost(HANDHELD_SHUTTER_NS.toDouble())
+            iso = product / exposure
+            if (iso > analog) {
+                exposure = (product / analog).coerceIn(HANDHELD_SHUTTER_NS.toDouble(), SLOWEST_AUTO_SHUTTER_NS.toDouble())
+                iso = product / exposure
+            }
+        } else {
+            exposure = if (s.shutterAuto) product / s.iso else s.exposureNs.toDouble()
+            iso = s.iso.toDouble()
+        }
         if (expRange != null) exposure = exposure.coerceIn(expRange.lower.toDouble(), expRange.upper.toDouble())
-        var iso = if (s.isoAuto) product / exposure else s.iso.toDouble()
+        if (s.isoAuto && !s.exposureFullyAuto) iso = product / exposure
         if (isoRange != null) iso = iso.coerceIn(isoRange.lower.toDouble(), isoRange.upper.toDouble())
         if (forPreview && exposure > PREVIEW_MAX_EXPOSURE_NS) {
             iso *= exposure / PREVIEW_MAX_EXPOSURE_NS
@@ -437,12 +485,12 @@ class CameraController(private val context: Context) {
     }
 
     /**
-     * Con exposición parcialmente manual, diferencia en EV entre lo que se
-     * aplicará y lo medido (positiva: sobreexpuesta). Aparece cuando el
-     * parámetro automático choca con su límite. Cero en los demás casos.
+     * Con algún parámetro automático, diferencia en EV entre lo que se
+     * aplicará y lo medido (positiva: sobreexpuesta). Aparece cuando lo
+     * automático choca con sus límites. Cero con todo manual.
      */
     fun exposureDeviationEv(s: ShotSettings = settings): Double {
-        if (s.exposureFullyAuto || s.exposureFullyManual) return 0.0
+        if (s.exposureFullyManual || (s.exposureFullyAuto && !ownAeReady)) return 0.0
         val stepEv = lens?.chars?.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
         val m = metering
         val target = m.exposureNs.toDouble() * m.iso * 2.0.pow(s.evSteps * stepEv)
@@ -452,7 +500,7 @@ class CameraController(private val context: Context) {
 
     /** Duración prevista de la exposición del próximo disparo. */
     fun expectedExposureNs(): Long =
-        if (settings.exposureFullyAuto) metering.exposureNs else resolveExposure().first
+        if (settings.exposureFullyAuto && !ownAeReady) metering.exposureNs else resolveExposure().first
 
     private fun applySettings(b: CaptureRequest.Builder, s: ShotSettings, forPreview: Boolean) {
         val l = lens ?: return
@@ -467,18 +515,20 @@ class CameraController(private val context: Context) {
             b.set(CaptureRequest.DISTORTION_CORRECTION_MODE, CM.DISTORTION_CORRECTION_MODE_OFF)
         }
         b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CM.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-        if (s.exposureFullyAuto) {
+        if (s.exposureFullyAuto && !ownAeReady) {
+            // Solo hasta el primer análisis del RAW: el AE del Pixel da el punto de partida.
             b.set(CaptureRequest.CONTROL_AE_MODE, CM.CONTROL_AE_MODE_ON)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, s.evSteps)
-            if (focusChosen && region != null && (l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) {
-                b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
-            }
         } else {
             val (exposure, iso) = resolveExposure(s, forPreview)
             b.set(CaptureRequest.CONTROL_AE_MODE, CM.CONTROL_AE_MODE_OFF)
             b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure)
             b.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
             b.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(exposure, if (forPreview) PREVIEW_FRAME_NS else 0L))
+            // Sin ganancia extra en la imagen procesada: el visor enseña lo que lleva el RAW.
+            if (l.chars.get(CC.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
+                b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100)
+            }
         }
         when {
             !s.focusAuto -> {

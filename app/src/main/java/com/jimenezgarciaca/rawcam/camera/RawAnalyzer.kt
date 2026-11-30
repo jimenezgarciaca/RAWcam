@@ -24,7 +24,30 @@ class RawStats(
     val maskWidth: Int,
     val maskHeight: Int,
     val timestamp: Long,
-)
+    /** Media del verde por zonas (rejilla [lumWidth]×[lumHeight] en coordenadas del sensor); -1 sin muestras. */
+    val lumGrid: FloatArray,
+    val lumWidth: Int,
+    val lumHeight: Int,
+) {
+    /** Media del verde en un círculo de radio [radius] (fracción del ancho) alrededor de (sx, sy) del sensor. */
+    fun meanAround(sx: Float, sy: Float, radius: Float): Float? {
+        var sum = 0f
+        var n = 0
+        for (cy in 0 until lumHeight) {
+            for (cx in 0 until lumWidth) {
+                val value = lumGrid[cy * lumWidth + cx]
+                if (value < 0f) continue
+                val dx = (cx + 0.5f) / lumWidth - sx
+                val dy = ((cy + 0.5f) / lumHeight - sy) * lumHeight / lumWidth
+                if (dx * dx + dy * dy <= radius * radius) {
+                    sum += value
+                    n++
+                }
+            }
+        }
+        return if (n > 0) sum / n else null
+    }
+}
 
 /**
  * Analiza frames RAW_SENSOR muestreando bloques 2x2 del patrón Bayer.
@@ -39,6 +62,8 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
         const val EV_SPAN = 8f
         const val MASK_W = 96
         const val MASK_H = 72
+        const val LUM_W = 24
+        const val LUM_H = 18
         private const val GRID_W = 192
         private const val GRID_H = 144
         private const val CLIP_MARGIN = 2
@@ -81,6 +106,8 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
         var greenSum = 0.0
         var greenCount = 0
         var blocks = 0
+        val lumSum = FloatArray(LUM_W * LUM_H)
+        val lumCount = IntArray(LUM_W * LUM_H)
 
         for (gy in 0 until GRID_H) {
             val y = offsetY + gy * stepY
@@ -105,8 +132,13 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
                     val bin = ((1f - ev / EV_SPAN) * BINS).toInt().coerceIn(0, BINS - 1)
                     histogram[c][bin]++
                     if (c == 1) {
-                        greenSum += fraction.coerceAtLeast(0f)
+                        val g = fraction.coerceAtLeast(0f)
+                        greenSum += g
                         greenCount++
+                        val li = ((y * LUM_H / height).coerceIn(0, LUM_H - 1)) * LUM_W +
+                            (x * LUM_W / width).coerceIn(0, LUM_W - 1)
+                        lumSum[li] += g
+                        lumCount[li]++
                     }
                     if (s <= 2f) shadowSamples++
                     samples++
@@ -136,6 +168,9 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
             maskWidth = MASK_W,
             maskHeight = MASK_H,
             timestamp = image.timestamp,
+            lumGrid = FloatArray(LUM_W * LUM_H) { i -> if (lumCount[i] > 0) lumSum[i] / lumCount[i] else -1f },
+            lumWidth = LUM_W,
+            lumHeight = LUM_H,
         )
     }
 }

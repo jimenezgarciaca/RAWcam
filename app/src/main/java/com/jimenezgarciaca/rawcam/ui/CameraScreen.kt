@@ -459,7 +459,7 @@ private fun ValuesRow(state: CameraUiState) {
         ) { toggle(Panel.EV) }
         ValueCell(
             exposure?.let { shutterLabel(it) } ?: "—",
-            if (s.shutterAuto) deviationText ?: "EXPOSICIÓN · AUTO" else "EXPOSICIÓN",
+            if (s.shutterAuto) deviationText ?: "EXP. · AUTO" else "EXPOSICIÓN",
             state.panel == Panel.SHUTTER,
             if (s.shutterAuto && deviationText != null) Amber else Color.White,
             Modifier.weight(1f),

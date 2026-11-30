@@ -122,7 +122,7 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 - Botón ETTR: lleva el 0,1 % más brillante a 0,3 EV de la saturación. Con algún parámetro automático mueve la compensación; con todo manual, la velocidad. Si ya hay zonas quemadas, baja 1 EV.
 
-- Medición en vivo con exposición parcialmente manual: el parámetro automático se recalcula con la media del RAW frente a la que da el AE en automático, en lugar de quedarse fijado.
+- Exposición automática propia, medida sobre el RAW: la media del verde se lleva a 0,10 del rango útil (unos 3,3 EV por debajo de la saturación), corregida por la compensación. El AE del Pixel solo da el punto de partida al abrir la cámara. Motivo: el AE del Pixel subexpone el RAW (en la prueba dejaba 2,5 EV de margen) y compensa con ganancia en la imagen procesada, así que el visor se veía bien y el DNG salía oscuro. Ahora la imagen del visor va sin ganancia extra (post-RAW boost a 100) y enseña lo que lleva el RAW. Programa: ISO mínimo hasta 1/60 s, ISO hasta el máximo analógico, velocidad hasta 1/15 s y, por último, ISO digital. Con un punto de enfoque elegido, mide alrededor de ese punto. Lo mismo vale para el parámetro automático con exposición parcialmente manual.
 
 - Focus peaking por shader en el visor (bordes nítidos en verde; el rojo queda para el quemado): no, solo con foco manual o siempre.
 
