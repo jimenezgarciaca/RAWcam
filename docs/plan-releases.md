@@ -128,7 +128,9 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 - La curva de tono lineal en el preview se descarta: el análisis ya se hace sobre el RAW y el visor seguiría viéndose bien.
 
-## Release 3 — Series y flujo con darktable
+## Release 3 — Series, metadatos y flujo con darktable
+
+Pendiente de empezar: antes hay que cerrar la release 2 con las pruebas de los últimos cambios (posición del aviso de quemado y exposición automática propia).
 
 - Horquillado de exposición en RAW (3, 5 o 7 disparos, paso configurable) con `captureBurst`.
 
@@ -136,9 +138,11 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 - XMP sidecar (`archivo.dng.xmp`) con etiquetas y agrupación, para que darktable importe las series ya organizadas.
 
-- Modos personalizados (C1, C2, C3) que guardan combinaciones de ajustes.
+- GPS en los metadatos (pendiente desde la release 1).
 
-- Disparo con un mando Bluetooth.
+- Logo de la app (icono del lanzador).
+
+Descartado (30 de noviembre de 2026): modos personalizados C1-C3, porque añaden menús a una interfaz que se ha querido mínima, y disparo con mando Bluetooth, porque la mayoría de mandos se presentan como teclas de volumen y esas ya disparan.
 
 ## Release 4 — Ráfagas, apilado y exposiciones largas
 
