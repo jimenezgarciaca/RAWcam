@@ -5,20 +5,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.jimenezgarciaca.rawcam.camera.Lens
-import com.jimenezgarciaca.rawcam.camera.OutputFormat
 import com.jimenezgarciaca.rawcam.camera.Readout
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 
-enum class Panel { SHUTTER, ISO, EV, FOCUS, WB }
+enum class Panel { EV, SHUTTER, ISO, FOCUS }
 
 class CameraUiState {
     var lenses by mutableStateOf<List<Lens>>(emptyList())
     var lensId by mutableStateOf<String?>(null)
+
+    /** Último objetivo trasero elegido, para volver desde la frontal. */
+    var lastBackLensId by mutableStateOf<String?>(null)
     var settings by mutableStateOf(ShotSettings())
-    var format by mutableStateOf(OutputFormat.DNG)
     var timerSeconds by mutableStateOf(0)
     var showGrid by mutableStateOf(true)
     var showLevel by mutableStateOf(true)
+    var showSettings by mutableStateOf(false)
     var readout by mutableStateOf<Readout?>(null)
     var rollDegrees by mutableStateOf(0f)
     var panel by mutableStateOf<Panel?>(null)
@@ -26,6 +28,9 @@ class CameraUiState {
     var busyMessage by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>(null)
     var hasPermission by mutableStateOf(false)
+
+    /** Punto de enfoque fijado con un toque, en coordenadas 0-1 del visor. */
+    var focusPoint by mutableStateOf<Pair<Float, Float>?>(null)
 
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
@@ -39,8 +44,7 @@ class Prefs(context: Context) {
 
     fun load(state: CameraUiState) {
         state.lensId = sp.getString("lens", null)
-        state.format = runCatching { OutputFormat.valueOf(sp.getString("format", null) ?: "DNG") }
-            .getOrDefault(OutputFormat.DNG)
+        state.lastBackLensId = sp.getString("lastBackLens", null)
         state.timerSeconds = sp.getInt("timer", 0)
         state.showGrid = sp.getBoolean("grid", true)
         state.showLevel = sp.getBoolean("level", true)
@@ -53,7 +57,6 @@ class Prefs(context: Context) {
             evSteps = sp.getInt("evSteps", d.evSteps),
             focusAuto = sp.getBoolean("focusAuto", d.focusAuto),
             focusDiopters = sp.getFloat("focusDiopters", d.focusDiopters),
-            awbMode = sp.getInt("awbMode", d.awbMode),
         )
     }
 
@@ -61,7 +64,7 @@ class Prefs(context: Context) {
         val s = state.settings
         sp.edit()
             .putString("lens", state.lensId)
-            .putString("format", state.format.name)
+            .putString("lastBackLens", state.lastBackLensId)
             .putInt("timer", state.timerSeconds)
             .putBoolean("grid", state.showGrid)
             .putBoolean("level", state.showLevel)
@@ -72,7 +75,6 @@ class Prefs(context: Context) {
             .putInt("evSteps", s.evSteps)
             .putBoolean("focusAuto", s.focusAuto)
             .putFloat("focusDiopters", s.focusDiopters)
-            .putInt("awbMode", s.awbMode)
             .apply()
     }
 }

@@ -13,6 +13,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.media.ExifInterface
 import android.media.Image
@@ -44,6 +45,9 @@ private const val PREVIEW_MAX_EXPOSURE_NS = 66_000_000L
 /** Duración mínima de frame del preview (30 fps). */
 private const val PREVIEW_FRAME_NS = 33_333_333L
 
+/** Lado de la zona de enfoque, como fracción del ancho del área activa. */
+private const val FOCUS_REGION_FRACTION = 0.12f
+
 class CameraController(private val context: Context) {
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val thread = CameraThread()
@@ -51,7 +55,6 @@ class CameraController(private val context: Context) {
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var rawReader: ImageReader? = null
-    private var jpegReader: ImageReader? = null
     private var previewSurface: Surface? = null
 
     @Volatile
@@ -60,6 +63,10 @@ class CameraController(private val context: Context) {
 
     @Volatile
     private var settings = ShotSettings()
+
+    /** Zona de enfoque fijada con un toque; nula con enfoque continuo o manual. */
+    @Volatile
+    private var focusRegion: MeteringRectangle? = null
 
     @Volatile
     var metering = Metering(16_666_666L, 100)
@@ -70,37 +77,32 @@ class CameraController(private val context: Context) {
     private var lastReadoutMs = 0L
 
     private val pendingRaw = AtomicReference<CompletableDeferred<Image>?>(null)
-    private val pendingJpeg = AtomicReference<CompletableDeferred<Image>?>(null)
-
-    private fun deliverTo(target: AtomicReference<CompletableDeferred<Image>?>) =
-        ImageReader.OnImageAvailableListener { reader ->
-            val image = try { reader.acquireNextImage() } catch (e: IllegalStateException) { null }
-                ?: return@OnImageAvailableListener
-            if (target.getAndSet(null)?.complete(image) != true) image.close()
-        }
 
     suspend fun open(lens: Lens, texture: SurfaceTexture, initial: ShotSettings) {
         close()
         this.lens = lens
         this.settings = initial
+        this.focusRegion = null
         try {
             val map = lens.chars.get(CC.SCALER_STREAM_CONFIGURATION_MAP)
                 ?: throw IllegalStateException("la cámara no informa de tamaños de salida")
+            val rawSize = map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
+                ?: throw IllegalStateException("esta cámara no ofrece RAW")
             val previewSize = choosePreviewSize(map.getOutputSizes(SurfaceTexture::class.java))
             texture.setDefaultBufferSize(previewSize.width, previewSize.height)
             val surface = Surface(texture)
             previewSurface = surface
 
-            rawReader = map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
-                ?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 3) }
-                ?.also { it.setOnImageAvailableListener(deliverTo(pendingRaw), thread.handler) }
-            jpegReader = map.getOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height }
-                ?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.JPEG, 3) }
-                ?.also { it.setOnImageAvailableListener(deliverTo(pendingJpeg), thread.handler) }
+            val reader = ImageReader.newInstance(rawSize.width, rawSize.height, ImageFormat.RAW_SENSOR, 3)
+            reader.setOnImageAvailableListener({ r ->
+                val image = try { r.acquireNextImage() } catch (e: IllegalStateException) { null }
+                if (image != null && pendingRaw.getAndSet(null)?.complete(image) != true) image.close()
+            }, thread.handler)
+            rawReader = reader
 
             val dev = manager.open(lens.logicalId, thread.handler)
             device = dev
-            val outputs = listOfNotNull(surface, rawReader?.surface, jpegReader?.surface).map { s ->
+            val outputs = listOf(surface, reader.surface).map { s ->
                 OutputConfiguration(s).also { o -> lens.physicalId?.let { o.setPhysicalCameraId(it) } }
             }
             session = dev.createSession(outputs, thread.executor)
@@ -127,12 +129,9 @@ class CameraController(private val context: Context) {
         device = null
         rawReader?.close()
         rawReader = null
-        jpegReader?.close()
-        jpegReader = null
         previewSurface?.release()
         previewSurface = null
         pendingRaw.getAndSet(null)?.cancel()
-        pendingJpeg.getAndSet(null)?.cancel()
     }
 
     fun release() {
@@ -141,6 +140,7 @@ class CameraController(private val context: Context) {
     }
 
     fun setSettings(s: ShotSettings) {
+        if (!s.focusAuto) focusRegion = null
         settings = s
         startPreview()
     }
@@ -157,6 +157,62 @@ class CameraController(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo iniciar el preview", e)
         }
+    }
+
+    /** Envía un disparador de autoenfoque sobre el preview. */
+    private fun sendAfTrigger(trigger: Int) {
+        val dev = device ?: return
+        val ses = session ?: return
+        val surface = previewSurface ?: return
+        try {
+            val builder = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+            builder.addTarget(surface)
+            applySettings(builder, settings, forPreview = true)
+            builder.set(CaptureRequest.CONTROL_AF_TRIGGER, trigger)
+            ses.capture(builder.build(), null, thread.handler)
+        } catch (e: Exception) {
+            Log.w(TAG, "no se pudo enviar el disparador de enfoque", e)
+        }
+    }
+
+    /**
+     * Enfoca (y mide, si la exposición es automática) en un punto del visor.
+     * [u] y [v] van de 0 a 1 sobre el visor en vertical, tal como se ve.
+     * Devuelve falso si no se puede: enfoque manual o cámara sin zonas de enfoque.
+     */
+    fun focusAt(u: Float, v: Float): Boolean {
+        val l = lens ?: return false
+        if (!settings.focusAuto) return false
+        if ((l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AF) ?: 0) <= 0) return false
+        val active = l.logicalChars.get(CC.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return false
+
+        // Del visor (vertical, frontal en espejo) a coordenadas del sensor.
+        val x = if (l.isFront) 1f - u else u
+        val (sx, sy) = when (l.sensorOrientation) {
+            90 -> v to 1f - x
+            180 -> 1f - x to 1f - v
+            270 -> 1f - v to x
+            else -> x to v
+        }
+        val side = (active.width() * FOCUS_REGION_FRACTION).toInt().coerceAtLeast(16)
+        val cx = active.left + (sx.coerceIn(0f, 1f) * active.width()).toInt()
+        val cy = active.top + (sy.coerceIn(0f, 1f) * active.height()).toInt()
+        val left = (cx - side / 2).coerceIn(active.left, active.right - side)
+        val top = (cy - side / 2).coerceIn(active.top, active.bottom - side)
+        focusRegion = MeteringRectangle(left, top, side, side, MeteringRectangle.METERING_WEIGHT_MAX - 1)
+
+        sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
+        startPreview()
+        sendAfTrigger(CM.CONTROL_AF_TRIGGER_START)
+        return true
+    }
+
+    /** Vuelve al enfoque continuo y a la medición de toda la imagen. */
+    fun resetFocus() {
+        if (focusRegion == null) return
+        focusRegion = null
+        sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
+        startPreview()
     }
 
     private fun resultFor(result: TotalCaptureResult): CaptureResult {
@@ -181,6 +237,7 @@ class CameraController(private val context: Context) {
                         iso = iso,
                         focusDiopters = res.get(CaptureResult.LENS_FOCUS_DISTANCE),
                         frameDurationNs = res.get(CaptureResult.SENSOR_FRAME_DURATION),
+                        afState = result.get(CaptureResult.CONTROL_AF_STATE),
                     ),
                 )
             }
@@ -217,10 +274,15 @@ class CameraController(private val context: Context) {
 
     private fun applySettings(b: CaptureRequest.Builder, s: ShotSettings, forPreview: Boolean) {
         val l = lens ?: return
+        val region = focusRegion
         b.set(CaptureRequest.CONTROL_MODE, CM.CONTROL_MODE_AUTO)
+        b.set(CaptureRequest.CONTROL_AWB_MODE, CM.CONTROL_AWB_MODE_AUTO)
         if (s.exposureFullyAuto) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CM.CONTROL_AE_MODE_ON)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, s.evSteps)
+            if (region != null && (l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) {
+                b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
+            }
         } else {
             val (exposure, iso) = resolveExposure(s, forPreview)
             b.set(CaptureRequest.CONTROL_AE_MODE, CM.CONTROL_AE_MODE_OFF)
@@ -228,19 +290,24 @@ class CameraController(private val context: Context) {
             b.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
             b.set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(exposure, if (forPreview) PREVIEW_FRAME_NS else 0L))
         }
-        if (s.focusAuto) {
-            val mode = when {
-                CM.CONTROL_AF_MODE_CONTINUOUS_PICTURE in l.afModes -> CM.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                CM.CONTROL_AF_MODE_AUTO in l.afModes -> CM.CONTROL_AF_MODE_AUTO
-                else -> CM.CONTROL_AF_MODE_OFF
+        when {
+            !s.focusAuto -> {
+                b.set(CaptureRequest.CONTROL_AF_MODE, CM.CONTROL_AF_MODE_OFF)
+                b.set(CaptureRequest.LENS_FOCUS_DISTANCE, s.focusDiopters.coerceIn(0f, l.minFocusDiopters))
             }
-            b.set(CaptureRequest.CONTROL_AF_MODE, mode)
-        } else {
-            b.set(CaptureRequest.CONTROL_AF_MODE, CM.CONTROL_AF_MODE_OFF)
-            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, s.focusDiopters.coerceIn(0f, l.minFocusDiopters))
+            region != null -> {
+                b.set(CaptureRequest.CONTROL_AF_MODE, CM.CONTROL_AF_MODE_AUTO)
+                b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
+            }
+            else -> {
+                val mode = when {
+                    CM.CONTROL_AF_MODE_CONTINUOUS_PICTURE in l.afModes -> CM.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    CM.CONTROL_AF_MODE_AUTO in l.afModes -> CM.CONTROL_AF_MODE_AUTO
+                    else -> CM.CONTROL_AF_MODE_OFF
+                }
+                b.set(CaptureRequest.CONTROL_AF_MODE, mode)
+            }
         }
-        val awb = if (s.awbMode in l.awbModes) s.awbMode else CM.CONTROL_AWB_MODE_AUTO
-        b.set(CaptureRequest.CONTROL_AWB_MODE, awb)
     }
 
     /** Orientación de la foto en grados, según la posición del móvil. */
@@ -257,36 +324,23 @@ class CameraController(private val context: Context) {
         else -> ExifInterface.ORIENTATION_NORMAL
     }
 
-    /** Dispara y guarda. Devuelve los nombres de los ficheros guardados. */
-    suspend fun capture(format: OutputFormat, deviceDegrees: Int): List<String> {
+    /** Dispara y guarda el DNG. Devuelve el nombre del fichero. */
+    suspend fun capture(deviceDegrees: Int): String {
         val l = lens ?: throw IllegalStateException("cámara cerrada")
         val dev = device ?: throw IllegalStateException("cámara cerrada")
         val ses = session ?: throw IllegalStateException("cámara cerrada")
-        val raw: ImageReader? = if (format.raw) {
-            rawReader ?: throw IllegalStateException("esta cámara no ofrece RAW")
-        } else {
-            null
-        }
-        val jpeg: ImageReader? = if (format.jpeg) {
-            jpegReader ?: throw IllegalStateException("esta cámara no ofrece JPEG")
-        } else {
-            null
-        }
+        val reader = rawReader ?: throw IllegalStateException("cámara cerrada")
 
-        val rawDeferred = raw?.let { CompletableDeferred<Image>().also { d -> pendingRaw.set(d) } }
-        val jpegDeferred = jpeg?.let { CompletableDeferred<Image>().also { d -> pendingJpeg.set(d) } }
+        val imageDeferred = CompletableDeferred<Image>()
+        pendingRaw.set(imageDeferred)
         val resultDeferred = CompletableDeferred<TotalCaptureResult>()
 
-        val rotation = captureRotation(l, deviceDegrees)
         val builder = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-        raw?.let { builder.addTarget(it.surface) }
-        jpeg?.let { builder.addTarget(it.surface) }
+        builder.addTarget(reader.surface)
         applySettings(builder, settings, forPreview = false)
         if (l.hasLensShadingMap) {
             builder.set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CM.STATISTICS_LENS_SHADING_MAP_MODE_ON)
         }
-        builder.set(CaptureRequest.JPEG_ORIENTATION, rotation)
-        builder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
 
         val timeoutMs = expectedExposureNs() / 1_000_000 + 15_000
         ses.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
@@ -299,40 +353,25 @@ class CameraController(private val context: Context) {
             }
         }, thread.handler)
 
-        var rawImage: Image? = null
-        var jpegImage: Image? = null
+        var image: Image? = null
         try {
             val result = withTimeout(timeoutMs) { resultDeferred.await() }
-            rawImage = rawDeferred?.let { withTimeout(timeoutMs) { it.await() } }
-            jpegImage = jpegDeferred?.let { withTimeout(timeoutMs) { it.await() } }
+            val received = withTimeout(timeoutMs) { imageDeferred.await() }
+            image = received
             val forDng = resultFor(result)
-            val base = "RAWcam_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date())
-            val rawToSave = rawImage
-            val jpegToSave = jpegImage
-            return withContext(Dispatchers.IO) {
-                val saved = mutableListOf<String>()
-                if (rawToSave != null) {
-                    DngCreator(l.chars, forDng).use { dng ->
-                        dng.setOrientation(exifOrientation(rotation))
-                        dng.setDescription("RAWcam ${l.label}")
-                        saveImage(context, "$base.dng", "image/x-adobe-dng") { out -> dng.writeImage(out, rawToSave) }
-                    }
-                    saved += "$base.dng"
+            val rotation = captureRotation(l, deviceDegrees)
+            val name = "RAWcam_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date()) + ".dng"
+            withContext(Dispatchers.IO) {
+                DngCreator(l.chars, forDng).use { dng ->
+                    dng.setOrientation(exifOrientation(rotation))
+                    dng.setDescription("RAWcam ${l.label}")
+                    saveImage(context, name, "image/x-adobe-dng") { out -> dng.writeImage(out, received) }
                 }
-                if (jpegToSave != null) {
-                    val buffer = jpegToSave.planes[0].buffer
-                    val bytes = ByteArray(buffer.remaining())
-                    buffer.get(bytes)
-                    saveImage(context, "$base.jpg", "image/jpeg") { out -> out.write(bytes) }
-                    saved += "$base.jpg"
-                }
-                saved
             }
+            return name
         } finally {
-            pendingRaw.compareAndSet(rawDeferred, null)
-            pendingJpeg.compareAndSet(jpegDeferred, null)
-            rawImage?.close()
-            jpegImage?.close()
+            pendingRaw.compareAndSet(imageDeferred, null)
+            image?.close()
         }
     }
 }

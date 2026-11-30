@@ -1,15 +1,8 @@
 package com.jimenezgarciaca.rawcam.camera
 
-import android.hardware.camera2.CameraMetadata as CM
 import android.util.Range
 import java.util.Locale
 import kotlin.math.roundToLong
-
-enum class OutputFormat(val label: String, val raw: Boolean, val jpeg: Boolean) {
-    DNG("DNG", true, false),
-    DNG_JPEG("DNG+JPEG", true, true),
-    JPEG("JPEG", false, true),
-}
 
 /**
  * Ajustes de disparo. Cada parámetro puede estar en automático por separado.
@@ -24,7 +17,6 @@ data class ShotSettings(
     val evSteps: Int = 0,
     val focusAuto: Boolean = true,
     val focusDiopters: Float = 0f,
-    val awbMode: Int = CM.CONTROL_AWB_MODE_AUTO,
 ) {
     val exposureFullyAuto: Boolean get() = shutterAuto && isoAuto
     val exposureFullyManual: Boolean get() = !shutterAuto && !isoAuto
@@ -39,6 +31,7 @@ data class Readout(
     val iso: Int?,
     val focusDiopters: Float?,
     val frameDurationNs: Long?,
+    val afState: Int?,
 )
 
 private val SHUTTER_SECONDS: List<Double> = listOf(
@@ -84,17 +77,4 @@ fun evLabel(steps: Int, stepEv: Double): String {
     val ev = steps * stepEv
     if (kotlin.math.abs(ev) < 1e-6) return "0"
     return (if (ev > 0) "+" else "") + String.format(Locale.ROOT, "%.1f", ev).replace('.', ',')
-}
-
-fun awbLabel(mode: Int): String = when (mode) {
-    CM.CONTROL_AWB_MODE_AUTO -> "auto"
-    CM.CONTROL_AWB_MODE_INCANDESCENT -> "incandescente"
-    CM.CONTROL_AWB_MODE_FLUORESCENT -> "fluorescente"
-    CM.CONTROL_AWB_MODE_WARM_FLUORESCENT -> "fluor. cálido"
-    CM.CONTROL_AWB_MODE_DAYLIGHT -> "luz de día"
-    CM.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT -> "nublado"
-    CM.CONTROL_AWB_MODE_TWILIGHT -> "crepúsculo"
-    CM.CONTROL_AWB_MODE_SHADE -> "sombra"
-    CM.CONTROL_AWB_MODE_OFF -> "fijo"
-    else -> "modo $mode"
 }

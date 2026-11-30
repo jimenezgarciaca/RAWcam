@@ -206,6 +206,8 @@ fun describeCamera(manager: CameraManager, target: CameraTarget): Section {
         lines += "Compensación de exposición: ${range.lower} a ${range.upper} pasos de $step EV"
     }
     c.get(CC.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.let { lines += "Rangos de fps del AE: ${it.joinToString(", ")}" }
+    lines += "Zonas de enfoque / medición / balance: " +
+        "${c.get(CC.CONTROL_MAX_REGIONS_AF) ?: "?"} / ${c.get(CC.CONTROL_MAX_REGIONS_AE) ?: "?"} / ${c.get(CC.CONTROL_MAX_REGIONS_AWB) ?: "?"}"
     c.get(CC.TONEMAP_AVAILABLE_TONE_MAP_MODES)?.let {
         lines += "Modos de curva de tono: ${it.joinToString(", ") { m -> tonemapModeName(m) }}"
     } ?: run { lines += "Modos de curva de tono: no informado" }

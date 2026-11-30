@@ -78,23 +78,27 @@ Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilad
 
 ## Release 1 — Captura manual básica (MVP)
 
-Estado (30 de noviembre de 2026): primera versión escrita en la rama `release-1`, pendiente de compilar y probar. Falta el GPS en los metadatos. Con la exposición parcialmente manual, el parámetro automático se calcula con la última medición del AE, que queda fijada mientras no se vuelva a la exposición automática.
+Estado (30 de noviembre de 2026): escrita en la rama `release-1` con el diseño de visor acordado, pendiente de compilar y probar. Falta el GPS en los metadatos. Con la exposición parcialmente manual, el parámetro automático se calcula con la última medición del AE, que queda fijada mientras no se vuelva a la exposición automática.
 
-- Visor OpenGL a pantalla completa.
+Diseño del visor (lienzo "RAWcam — visor", pantalla "Visor · propuesta"): la imagen manda y nada la tapa salvo rejilla, nivel y el recuadro de enfoque.
 
-- Obturación, ISO, enfoque y balance de blancos, cada uno en manual o automático por separado. Compensación de exposición cuando el AE está activo.
+- Visor OpenGL en 3:4 a todo el ancho.
 
-- Lectura en pantalla de los valores aplicados de verdad (tiempo, ISO, distancia de enfoque), sacados del `CaptureResult`.
+- Debajo del visor, cuatro valores: EV, exposición, ISO y foco, cada uno en automático o manual por separado. Al tocar uno aparece su escala debajo, con AUTO a la izquierda. ISO por encima de 666 en ámbar (ganancia digital).
 
-- Formato de salida: DNG, DNG + JPEG o JPEG.
+- Tocar en el visor enfoca y fija el foco en ese punto; si la exposición es automática, también mide ahí. Doble toque o AUTO en el foco vuelven al enfoque continuo.
 
-- Cambio de cámara: principal, gran angular y frontal.
+- Los valores mostrados son los aplicados de verdad (tiempo, ISO, distancia de enfoque), sacados del `CaptureResult`.
 
-- Temporizador de 2 y 10 s, y disparo con los botones de volumen.
+- Siempre DNG, con mapa de sombreado de lente y orientación. Balance de blancos siempre automático (en el DNG solo es un metadato).
 
-- Rejilla y nivel.
+- Abajo: 0,5x / 1x / 2x, disparador, cambio a cámara frontal y ajustes.
 
-- Guardado en una carpeta propia con MediaStore, con metadatos EXIF y GPS opcional.
+- En Ajustes: temporizador (2 y 10 s), rejilla, nivel y diagnóstico.
+
+- Disparo con los botones de volumen.
+
+- Guardado en Imágenes/RAWcam con MediaStore. GPS opcional pendiente.
 
 - Ajustes persistentes entre sesiones.
 

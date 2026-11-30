@@ -4,9 +4,9 @@ App de cámara manual para Pixel 8, orientada a capturar RAW (DNG) para editar e
 
 ## Estado: release 1 en desarrollo
 
-La pantalla principal es la cámara: visor, exposición, ISO, compensación, enfoque y balance de blancos (cada uno en automático o manual), selector de objetivo (0,5x, 1x, 2x y frontal), DNG, DNG+JPEG o JPEG, temporizador, disparo con los botones de volumen, rejilla y nivel. Las fotos se guardan en `Imágenes/RAWcam`, con el mapa de sombreado de lente y la orientación en el DNG.
+La pantalla principal es la cámara: visor 3:4 sin nada encima salvo rejilla, nivel y recuadro de enfoque; debajo, EV, exposición, ISO y foco, cada uno en automático o manual; tocar en el visor enfoca y mide en ese punto; objetivos 0,5x, 1x y 2x y cámara frontal; disparo con los botones de volumen. Siempre guarda DNG en `Imágenes/RAWcam`, con el mapa de sombreado de lente y la orientación. Temporizador, rejilla y nivel están en Ajustes.
 
-La app de diagnóstico de la release 0 sigue disponible desde el botón Diagnóstico.
+La app de diagnóstico de la release 0 sigue disponible desde Ajustes.
 
 ## Compilación
 

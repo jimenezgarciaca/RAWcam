@@ -20,6 +20,8 @@ data class Lens(
     val logicalId: String,
     val physicalId: String?,
     val chars: CameraCharacteristics,
+    /** Características de la cámara lógica: las zonas de enfoque y medición usan su área activa. */
+    val logicalChars: CameraCharacteristics,
 ) {
     val isFront: Boolean get() = chars.get(CC.LENS_FACING) == CM.LENS_FACING_FRONT
     val sensorOrientation: Int get() = chars.get(CC.SENSOR_ORIENTATION) ?: 90
@@ -28,7 +30,6 @@ data class Lens(
     val maxAnalogIso: Int? get() = chars.get(CC.SENSOR_MAX_ANALOG_SENSITIVITY)
     val minFocusDiopters: Float get() = chars.get(CC.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
     val aperture: Float? get() = chars.get(CC.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()
-    val awbModes: IntArray get() = chars.get(CC.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf(CM.CONTROL_AWB_MODE_AUTO)
     val afModes: IntArray get() = chars.get(CC.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
     val hasLensShadingMap: Boolean
         get() = CM.STATISTICS_LENS_SHADING_MAP_MODE_ON in
@@ -84,13 +85,15 @@ fun discoverLenses(manager: CameraManager): List<Lens> {
                 logicalId = backId,
                 physicalId = physical,
                 chars = c,
+                logicalChars = backChars,
             )
         }
     }
 
     val frontId = ids.firstOrNull { chars[it]?.get(CC.LENS_FACING) == CM.LENS_FACING_FRONT }
     if (frontId != null) {
-        result += Lens("front-$frontId", "Frontal", frontId, null, chars.getValue(frontId))
+        val frontChars = chars.getValue(frontId)
+        result += Lens("front-$frontId", "Frontal", frontId, null, frontChars, frontChars)
     }
     return result
 }

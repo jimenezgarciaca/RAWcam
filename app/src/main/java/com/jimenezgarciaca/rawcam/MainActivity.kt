@@ -20,7 +20,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import com.jimenezgarciaca.rawcam.camera.CameraController
-import com.jimenezgarciaca.rawcam.camera.OutputFormat
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 import com.jimenezgarciaca.rawcam.camera.discoverLenses
 import com.jimenezgarciaca.rawcam.camera.shutterLabel
@@ -69,7 +68,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onShutter = ::shoot,
             onSettings = ::changeSettings,
             onLens = ::changeLens,
-            onFormat = { f: OutputFormat -> state.format = f; prefs.save(state) },
+            onToggleFront = ::toggleFront,
+            onTapFocus = ::tapFocus,
+            onResetFocus = ::resetFocus,
             onTimer = { t: Int -> state.timerSeconds = t; prefs.save(state) },
             onGrid = { v: Boolean -> state.showGrid = v; prefs.save(state) },
             onLevel = { v: Boolean -> state.showLevel = v; prefs.save(state) },
@@ -129,6 +130,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         openJob?.cancel()
         controller.close()
         texture = null
+        state.focusPoint = null
         preview.onPause()
         orientationListener.disable()
         sensorManager.unregisterListener(this)
@@ -162,6 +164,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             return
         }
         state.lensId = lens.id
+        if (!lens.isFront) state.lastBackLensId = lens.id
+        state.focusPoint = null
         preview.setSensorTransform(lens.sensorOrientation, lens.isFront)
         val previous = openJob
         openJob = scope.launch {
@@ -182,6 +186,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun changeSettings(s: ShotSettings) {
+        if (!s.focusAuto) state.focusPoint = null
         state.settings = s
         controller.setSettings(s)
         updatePlanned()
@@ -196,6 +201,36 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         reopen()
     }
 
+    private fun toggleFront() {
+        val current = state.lens
+        val target = if (current?.isFront == true) {
+            state.lenses.firstOrNull { it.id == state.lastBackLensId }
+                ?: state.lenses.firstOrNull { it.label == "1x" }
+                ?: state.lenses.firstOrNull { !it.isFront }
+        } else {
+            state.lenses.firstOrNull { it.isFront }
+        }
+        if (target != null) changeLens(target.id)
+    }
+
+    private fun tapFocus(u: Float, v: Float) {
+        state.panel = null
+        if (!state.settings.focusAuto) {
+            state.message = "Enfoque manual: toca AUTO en el foco para enfocar con un toque"
+            return
+        }
+        if (controller.focusAt(u, v)) {
+            state.focusPoint = u to v
+        } else {
+            state.message = "Esta cámara no permite elegir el punto de enfoque"
+        }
+    }
+
+    private fun resetFocus() {
+        state.focusPoint = null
+        controller.resetFocus()
+    }
+
     private fun shoot() {
         if (shootJob?.isActive == true || !state.hasPermission) return
         shootJob = scope.launch {
@@ -207,8 +242,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 state.countdown = 0
                 val exposure = controller.expectedExposureNs()
                 state.busyMessage = if (exposure >= 500_000_000L) "Exponiendo ${shutterLabel(exposure)}…" else "Guardando…"
-                val files = controller.capture(state.format, deviceDegrees)
-                state.message = "Guardado: ${files.joinToString(", ")}"
+                val file = controller.capture(deviceDegrees)
+                state.message = "Guardado: $file"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
