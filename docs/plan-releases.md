@@ -64,7 +64,9 @@ Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilad
 
 - Release 4: el límite no es la captura sino la escritura (unos 10 DNG por segundo) y el espacio (25 MB por DNG). Las ráfagas largas se capturan al ritmo de escritura o hace falta comprimir el DNG.
 
-- Pendiente: comprobar en darktable el color y el viñeteo de los DNG con y sin mapa de sombreado, y confirmar qué es la cámara física 4.
+- Mapa de sombreado de lente: se captura siempre activado. En la prueba en darktable (pared blanca, exportación a JPEG), sin el mapa los bordes superior e inferior caen un 8-11 % y aparece una dominante azul en un lateral (B/G 1,03 frente a 1,00 en el centro). Con el mapa el perfil vertical queda dentro de un 2 % y el color es uniforme. La pared estaba iluminada de forma desigual en horizontal, así que esa dirección no sirve para medir.
+
+- Pendiente: repetir la lectura de características con el permiso concedido y confirmar qué es la cámara física 4.
 
 ## Release 1 — Captura manual básica (MVP)
 
