@@ -28,7 +28,7 @@ jobs:
       - name: Compilar APK de depuración
         run: ./gradlew --no-daemon assembleDebug
 
-  # main: compila y publica el APK en la release "diag".
+  # main (o ejecución manual): compila y publica el APK en la release "ultima".
   # Se usa una release y no un artefacto porque la cuota de artefactos
   # de la cuenta está llena.
   publish:
@@ -49,14 +49,15 @@ jobs:
       - name: Compilar APK de depuración
         run: ./gradlew --no-daemon assembleDebug
 
-      - name: Publicar en la release "diag"
+      - name: Publicar en la release "ultima"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk rawcam-diag.apk
+          cp app/build/outputs/apk/debug/app-debug.apk rawcam.apk
           gh release delete diag --cleanup-tag --yes || true
-          gh release create diag rawcam-diag.apk \
+          gh release delete ultima --cleanup-tag --yes || true
+          gh release create ultima rawcam.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
-            --title "Diagnóstico (${GITHUB_SHA::7})" \
-            --notes "APK de depuración de la release 0 generado desde ${GITHUB_SHA}."
+            --title "RAWcam ${GITHUB_REF_NAME} (${GITHUB_SHA::7})" \
+            --notes "APK de depuración generado desde ${GITHUB_REF_NAME} en ${GITHUB_SHA}."

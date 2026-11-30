@@ -78,6 +78,8 @@ Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilad
 
 ## Release 1 — Captura manual básica (MVP)
 
+Estado (30 de noviembre de 2026): primera versión escrita en la rama `release-1`, pendiente de compilar y probar. Falta el GPS en los metadatos. Con la exposición parcialmente manual, el parámetro automático se calcula con la última medición del AE, que queda fijada mientras no se vuelva a la exposición automática.
+
 - Visor OpenGL a pantalla completa.
 
 - Obturación, ISO, enfoque y balance de blancos, cada uno en manual o automático por separado. Compensación de exposición cuando el AE está activo.

@@ -2,18 +2,12 @@
 
 App de cámara manual para Pixel 8, orientada a capturar RAW (DNG) para editar en darktable. El plan por releases está en `docs/plan-releases.md`.
 
-## Estado: release 0 (diagnóstico)
+## Estado: release 1 en desarrollo
 
-La app actual no hace fotos todavía. Lee las capacidades de la cámara y ejecuta pruebas para decidir qué funciones de las releases 2 y 4 son viables.
+La pantalla principal es la cámara: visor, exposición, ISO, compensación, enfoque y balance de blancos (cada uno en automático o manual), selector de objetivo (0,5x, 1x, 2x y frontal), DNG, DNG+JPEG o JPEG, temporizador, disparo con los botones de volumen, rejilla y nivel. Las fotos se guardan en `Imágenes/RAWcam`, con el mapa de sombreado de lente y la orientación en el DNG.
 
-Al abrirla muestra las características de todas las cámaras (lógicas y físicas). Con la cámara seleccionada:
-
-- Ejecutar pruebas: combinaciones de streams admitidas, frecuencia del preview con y sin RAW, ráfaga de 15 RAW, control por frame con un horquillado de 3 disparos y un disparo a la exposición máxima del sensor. Conviene apoyar el móvil.
-
-- DNG de prueba: guarda en `Imágenes/RAWcam` dos DNG, con y sin mapa de sombreado de lente, para comparar viñeteo y dominantes en darktable. Apunta a una superficie uniforme y bien iluminada.
-
-El informe se puede compartir o guardar en `Descargas/RAWcam` como Markdown.
+La app de diagnóstico de la release 0 sigue disponible desde el botón Diagnóstico.
 
 ## Compilación
 
-GitHub Actions compila el APK de depuración en cada push a `main` y lo publica como `rawcam-diag.apk` en la release `diag` del repositorio (se sustituye en cada push). El APK se firma con `app/debug.keystore`, una clave de depuración versionada para que las nuevas versiones se instalen encima de las anteriores. No es una clave de publicación.
+GitHub Actions compila el APK de depuración en cada push a `main` y lo publica como `rawcam.apk` en la release `ultima` del repositorio (se sustituye en cada push). También se puede lanzar a mano desde la pestaña Actions sobre cualquier rama. El APK se firma con `app/debug.keystore`, una clave de depuración versionada para que las nuevas versiones se instalen encima de las anteriores. No es una clave de publicación.

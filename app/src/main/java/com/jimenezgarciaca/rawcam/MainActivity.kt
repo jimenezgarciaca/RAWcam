@@ -1,220 +1,244 @@
 package com.jimenezgarciaca.rawcam
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraManager
-import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.widget.Toast
+import android.view.KeyEvent
+import android.view.OrientationEventListener
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.jimenezgarciaca.rawcam.diag.CameraTarget
-import com.jimenezgarciaca.rawcam.diag.LiveTests
-import com.jimenezgarciaca.rawcam.diag.Section
-import com.jimenezgarciaca.rawcam.diag.describeCamera
-import com.jimenezgarciaca.rawcam.diag.listTargets
-import com.jimenezgarciaca.rawcam.diag.renderMarkdown
-import com.jimenezgarciaca.rawcam.diag.saveReport
+import androidx.compose.material3.darkColorScheme
+import com.jimenezgarciaca.rawcam.camera.CameraController
+import com.jimenezgarciaca.rawcam.camera.OutputFormat
+import com.jimenezgarciaca.rawcam.camera.ShotSettings
+import com.jimenezgarciaca.rawcam.camera.discoverLenses
+import com.jimenezgarciaca.rawcam.camera.shutterLabel
+import com.jimenezgarciaca.rawcam.ui.CameraActions
+import com.jimenezgarciaca.rawcam.ui.CameraScreen
+import com.jimenezgarciaca.rawcam.ui.CameraUiState
+import com.jimenezgarciaca.rawcam.ui.Prefs
+import com.jimenezgarciaca.rawcam.ui.PreviewView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.atan2
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), SensorEventListener {
+    private val state = CameraUiState()
+    private lateinit var prefs: Prefs
+    private lateinit var controller: CameraController
+    private lateinit var preview: PreviewView
+    private lateinit var orientationListener: OrientationEventListener
+    private lateinit var sensorManager: SensorManager
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var openJob: Job? = null
+    private var shootJob: Job? = null
+    private var texture: SurfaceTexture? = null
+    private var resumed = false
+    private var lensesLoaded = false
+
+    @Volatile
+    private var deviceDegrees = 0
+
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        state.hasPermission = granted
+        if (granted) reopen() else state.message = "Sin permiso de cámara"
+    }
+
+    private val actions by lazy {
+        CameraActions(
+            onShutter = ::shoot,
+            onSettings = ::changeSettings,
+            onLens = ::changeLens,
+            onFormat = { f: OutputFormat -> state.format = f; prefs.save(state) },
+            onTimer = { t: Int -> state.timerSeconds = t; prefs.save(state) },
+            onGrid = { v: Boolean -> state.showGrid = v; prefs.save(state) },
+            onLevel = { v: Boolean -> state.showLevel = v; prefs.save(state) },
+            onDiagnostics = { startActivity(Intent(this, DiagnosticsActivity::class.java)) },
+            onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        prefs = Prefs(this)
+        prefs.load(state)
+        controller = CameraController(applicationContext)
+        controller.onReadout = { r ->
+            runOnUiThread {
+                state.readout = r
+                updatePlanned()
+            }
+        }
+        preview = PreviewView(this) { t ->
+            texture = t
+            reopen()
+        }
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation != ORIENTATION_UNKNOWN) deviceDegrees = orientation
+            }
+        }
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        state.hasPermission = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
         setContent {
-            val context = LocalContext.current
-            val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            MaterialTheme(colorScheme = scheme) {
-                Surface(Modifier.fillMaxSize()) {
-                    DiagnosticsScreen()
-                }
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                CameraScreen(state, preview, actions)
             }
         }
-    }
-}
-
-private fun deviceHeader(context: Context): List<String> {
-    val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
-    val now = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date())
-    return listOf(
-        "Fecha: $now",
-        "Dispositivo: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})",
-        "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), compilación ${Build.DISPLAY}",
-        "RAWcam $version",
-    )
-}
-
-@Composable
-private fun DiagnosticsScreen() {
-    val context = LocalContext.current
-    val manager = remember { context.getSystemService(Context.CAMERA_SERVICE) as CameraManager }
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val scope = rememberCoroutineScope()
-
-    var hasPermission by remember {
-        mutableStateOf(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        hasPermission = it
+        if (!state.hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
-    val targets: List<CameraTarget> = remember { runCatching { listTargets(manager) }.getOrDefault(emptyList()) }
-    val header = remember { deviceHeader(context) }
-    // Algunas claves (matrices de color, distancias de enfoque, distorsión)
-    // vuelven nulas si se leen sin permiso de cámara: se releen al concederlo.
-    val staticSections = remember(hasPermission) {
-        if (!hasPermission) return@remember listOf(
-            Section("Aviso", listOf("Sin permiso de cámara: faltan matrices de color, distancias de enfoque y otros datos protegidos")),
-        )
-        targets.map { t ->
-            runCatching { describeCamera(manager, t) }
-                .getOrElse { Section(t.label, listOf("Error al leer características: ${it.message}")) }
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        preview.onResume()
+        orientationListener.enable()
+        sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
+        // La cámara se abre cuando el visor entrega su SurfaceTexture.
     }
-    var selected by remember { mutableStateOf(0) }
-    var liveSections by remember { mutableStateOf<List<Section>>(emptyList()) }
-    var running by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf("") }
 
-    val report = renderMarkdown(header, staticSections + liveSections)
+    override fun onPause() {
+        resumed = false
+        shootJob?.cancel()
+        openJob?.cancel()
+        controller.close()
+        texture = null
+        preview.onPause()
+        orientationListener.disable()
+        sensorManager.unregisterListener(this)
+        prefs.save(state)
+        super.onPause()
+    }
 
-    fun runTests(block: suspend (LiveTests) -> List<Section>) {
-        val target = targets.getOrNull(selected) ?: return
-        running = true
-        scope.launch {
-            try {
-                val tests = LiveTests(context.applicationContext, manager, target) { msg ->
-                    mainHandler.post { progress = msg }
-                }
-                val result = withContext(Dispatchers.Default) { block(tests) }
-                liveSections = liveSections + result.map { Section("${target.label} — ${it.title}", it.lines) }
+    override fun onDestroy() {
+        scope.cancel()
+        controller.release()
+        super.onDestroy()
+    }
+
+    private fun reopen() {
+        if (!resumed || !state.hasPermission) return
+        val t = texture ?: return
+        if (!lensesLoaded) {
+            // Se leen con el permiso concedido: si no, faltan claves protegidas.
+            state.lenses = try {
+                discoverLenses(getSystemService(CAMERA_SERVICE) as CameraManager)
             } catch (e: Exception) {
-                liveSections = liveSections + Section("${target.label} — error", listOf("${e.javaClass.simpleName}: ${e.message}"))
+                emptyList()
+            }
+            lensesLoaded = true
+        }
+        val lens = state.lens
+            ?: state.lenses.firstOrNull { it.label == "1x" }
+            ?: state.lenses.firstOrNull()
+        if (lens == null) {
+            state.message = "No se encontraron cámaras"
+            return
+        }
+        state.lensId = lens.id
+        preview.setSensorTransform(lens.sensorOrientation, lens.isFront)
+        val previous = openJob
+        openJob = scope.launch {
+            previous?.cancelAndJoin()
+            try {
+                controller.open(lens, t, state.settings)
+                updatePlanned()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state.message = "No se pudo abrir la cámara: ${e.message}"
+            }
+        }
+    }
+
+    private fun updatePlanned() {
+        state.planned = if (state.settings.exposureFullyAuto) null else controller.resolveExposure(state.settings)
+    }
+
+    private fun changeSettings(s: ShotSettings) {
+        state.settings = s
+        controller.setSettings(s)
+        updatePlanned()
+        prefs.save(state)
+    }
+
+    private fun changeLens(id: String) {
+        if (id == state.lensId) return
+        state.lensId = id
+        state.readout = null
+        prefs.save(state)
+        reopen()
+    }
+
+    private fun shoot() {
+        if (shootJob?.isActive == true || !state.hasPermission) return
+        shootJob = scope.launch {
+            try {
+                for (i in state.timerSeconds downTo 1) {
+                    state.countdown = i
+                    delay(1000)
+                }
+                state.countdown = 0
+                val exposure = controller.expectedExposureNs()
+                state.busyMessage = if (exposure >= 500_000_000L) "Exponiendo ${shutterLabel(exposure)}…" else "Guardando…"
+                val files = controller.capture(state.format, deviceDegrees)
+                state.message = "Guardado: ${files.joinToString(", ")}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state.message = "Error al capturar: ${e.message}"
             } finally {
-                running = false
-                progress = ""
+                state.countdown = 0
+                state.busyMessage = null
             }
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("RAWcam · diagnóstico", style = MaterialTheme.typography.titleLarge)
-
-        if (!hasPermission) {
-            Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                Text("Conceder permiso de cámara")
-            }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (event.repeatCount == 0) shoot()
+            return true
         }
-
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            targets.forEachIndexed { i, t ->
-                val label = t.physicalId?.let { "${t.logicalId}/$it" } ?: t.logicalId
-                if (i == selected) {
-                    Button(onClick = {}) { Text(label) }
-                } else {
-                    OutlinedButton(onClick = { selected = i }, enabled = !running) { Text(label) }
-                }
-            }
-        }
-        targets.getOrNull(selected)?.let { Text(it.label, style = MaterialTheme.typography.bodyMedium) }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { runTests { it.runAll() } }, enabled = hasPermission && !running) {
-                Text("Ejecutar pruebas")
-            }
-            Button(onClick = { runTests { listOf(it.captureDngSamples()) } }, enabled = hasPermission && !running) {
-                Text("DNG de prueba")
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "RAWcam — informe de diagnóstico")
-                    putExtra(Intent.EXTRA_TEXT, report)
-                }
-                context.startActivity(Intent.createChooser(send, "Compartir informe"))
-            }) { Text("Compartir") }
-            OutlinedButton(onClick = {
-                scope.launch {
-                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-                    val message = try {
-                        val saved = withContext(Dispatchers.IO) { saveReport(context, "rawcam_diag_$stamp.md", report) }
-                        "Guardado en ${saved.relativePath}"
-                    } catch (e: Exception) {
-                        "No se pudo guardar: ${e.message}"
-                    }
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                }
-            }) { Text("Guardar .md") }
-        }
-
-        if (running) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(progress, style = MaterialTheme.typography.bodySmall)
-        }
-
-        Spacer(Modifier.height(4.dp))
-        SelectionContainer(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Text(report, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
-        }
+        return super.onKeyDown(keyCode, event)
     }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val x = event.values[0].toDouble()
+        val y = event.values[1].toDouble()
+        val roll = Math.toDegrees(atan2(x, y)).toFloat()
+        if (abs(roll - state.rollDegrees) > 0.2f) state.rollDegrees = roll
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
 }

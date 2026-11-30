@@ -60,16 +60,20 @@ private fun insertAndWrite(
     }
 }
 
-/** Guarda un DNG en Imágenes/RAWcam. */
-fun saveDng(context: Context, name: String, write: (OutputStream) -> Unit): SavedFile =
+/** Guarda una imagen en Imágenes/RAWcam. */
+fun saveImage(context: Context, name: String, mime: String, write: (OutputStream) -> Unit): SavedFile =
     insertAndWrite(
         context,
         MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
         Environment.DIRECTORY_PICTURES + "/RAWcam",
         name,
-        "image/x-adobe-dng",
+        mime,
         write,
     )
+
+/** Guarda un DNG en Imágenes/RAWcam. */
+fun saveDng(context: Context, name: String, write: (OutputStream) -> Unit): SavedFile =
+    saveImage(context, name, "image/x-adobe-dng", write)
 
 /** Guarda el informe en Descargas/RAWcam. */
 fun saveReport(context: Context, name: String, text: String): SavedFile =
