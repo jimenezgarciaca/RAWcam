@@ -65,9 +65,20 @@ class CameraController(private val context: Context) {
     @Volatile
     private var settings = ShotSettings()
 
-    /** Zona de enfoque fijada con un toque; nula con enfoque continuo o manual. */
+    /**
+     * Punto de enfoque en coordenadas 0-1 del visor. Con enfoque automático
+     * siempre hay uno (el centro por defecto), para saber dónde enfoca.
+     */
     @Volatile
-    private var focusRegion: MeteringRectangle? = null
+    private var focusPoint: Pair<Float, Float> = 0.5f to 0.5f
+
+    /** Enfoque fijado en el punto (mantener pulsado); si no, continuo sobre él. */
+    @Volatile
+    private var focusLocked = false
+
+    /** El punto lo ha elegido el usuario: solo entonces se mide la exposición ahí. */
+    @Volatile
+    private var focusChosen = false
 
     @Volatile
     var metering = Metering(16_666_666L, 100)
@@ -83,7 +94,9 @@ class CameraController(private val context: Context) {
         close()
         this.lens = lens
         this.settings = initial
-        this.focusRegion = null
+        this.focusPoint = 0.5f to 0.5f
+        this.focusLocked = false
+        this.focusChosen = false
         try {
             val map = lens.chars.get(CC.SCALER_STREAM_CONFIGURATION_MAP)
                 ?: throw IllegalStateException("la cámara no informa de tamaños de salida")
@@ -141,7 +154,11 @@ class CameraController(private val context: Context) {
     }
 
     fun setSettings(s: ShotSettings) {
-        if (!s.focusAuto) focusRegion = null
+        if (s.focusAuto && !settings.focusAuto) {
+            focusPoint = 0.5f to 0.5f
+            focusLocked = false
+            focusChosen = false
+        }
         settings = s
         startPreview()
     }
@@ -176,17 +193,16 @@ class CameraController(private val context: Context) {
         }
     }
 
-    /**
-     * Enfoca (y mide, si la exposición es automática) en un punto del visor.
-     * [u] y [v] van de 0 a 1 sobre el visor en vertical, tal como se ve.
-     * Devuelve falso si no se puede: enfoque manual o cámara sin zonas de enfoque.
-     */
-    fun focusAt(u: Float, v: Float): Boolean {
+    /** Verdadero si la cámara admite elegir la zona de enfoque. */
+    fun supportsFocusPoint(): Boolean {
         val l = lens ?: return false
-        if (!settings.focusAuto) return false
-        if ((l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AF) ?: 0) <= 0) return false
-        val active = l.logicalChars.get(CC.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return false
+        return l.minFocusDiopters > 0f && (l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AF) ?: 0) > 0
+    }
 
+    /** Zona del sensor que corresponde al punto del visor (u, v). */
+    private fun regionFor(l: Lens, u: Float, v: Float): MeteringRectangle? {
+        if (l.minFocusDiopters <= 0f || (l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AF) ?: 0) <= 0) return null
+        val active = l.logicalChars.get(CC.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return null
         // Del visor (vertical, frontal en espejo) a coordenadas del sensor.
         val x = if (l.isFront) 1f - u else u
         val (sx, sy) = when (l.sensorOrientation) {
@@ -200,18 +216,31 @@ class CameraController(private val context: Context) {
         val cy = active.top + (sy.coerceIn(0f, 1f) * active.height()).toInt()
         val left = (cx - side / 2).coerceIn(active.left, active.right - side)
         val top = (cy - side / 2).coerceIn(active.top, active.bottom - side)
-        focusRegion = MeteringRectangle(left, top, side, side, MeteringRectangle.METERING_WEIGHT_MAX - 1)
+        return MeteringRectangle(left, top, side, side, MeteringRectangle.METERING_WEIGHT_MAX - 1)
+    }
 
+    /**
+     * Mueve el punto de enfoque a (u, v), en coordenadas 0-1 del visor tal como
+     * se ve. Con [lock] enfoca una vez y lo deja fijo; si no, el enfoque
+     * continuo sigue trabajando sobre ese punto. Si la exposición es
+     * automática, también se mide ahí. Devuelve falso si no se puede.
+     */
+    fun setFocusPoint(u: Float, v: Float, lock: Boolean): Boolean {
+        if (!settings.focusAuto || !supportsFocusPoint()) return false
+        focusPoint = u to v
+        focusLocked = lock
+        focusChosen = true
         sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
         startPreview()
-        sendAfTrigger(CM.CONTROL_AF_TRIGGER_START)
+        if (lock) sendAfTrigger(CM.CONTROL_AF_TRIGGER_START)
         return true
     }
 
-    /** Vuelve al enfoque continuo y a la medición de toda la imagen. */
+    /** Vuelve al centro, con enfoque continuo y medición de toda la imagen. */
     fun resetFocus() {
-        if (focusRegion == null) return
-        focusRegion = null
+        focusPoint = 0.5f to 0.5f
+        focusLocked = false
+        focusChosen = false
         sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
         startPreview()
     }
@@ -289,13 +318,14 @@ class CameraController(private val context: Context) {
 
     private fun applySettings(b: CaptureRequest.Builder, s: ShotSettings, forPreview: Boolean) {
         val l = lens ?: return
-        val region = focusRegion
+        val (fu, fv) = focusPoint
+        val region = if (s.focusAuto) regionFor(l, fu, fv) else null
         b.set(CaptureRequest.CONTROL_MODE, CM.CONTROL_MODE_AUTO)
         b.set(CaptureRequest.CONTROL_AWB_MODE, CM.CONTROL_AWB_MODE_AUTO)
         if (s.exposureFullyAuto) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CM.CONTROL_AE_MODE_ON)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, s.evSteps)
-            if (region != null && (l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) {
+            if (focusChosen && region != null && (l.logicalChars.get(CC.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) {
                 b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
             }
         } else {
@@ -310,7 +340,7 @@ class CameraController(private val context: Context) {
                 b.set(CaptureRequest.CONTROL_AF_MODE, CM.CONTROL_AF_MODE_OFF)
                 b.set(CaptureRequest.LENS_FOCUS_DISTANCE, s.focusDiopters.coerceIn(0f, l.minFocusDiopters))
             }
-            region != null -> {
+            focusLocked && region != null -> {
                 b.set(CaptureRequest.CONTROL_AF_MODE, CM.CONTROL_AF_MODE_AUTO)
                 b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
             }
@@ -321,6 +351,8 @@ class CameraController(private val context: Context) {
                     else -> CM.CONTROL_AF_MODE_OFF
                 }
                 b.set(CaptureRequest.CONTROL_AF_MODE, mode)
+                // El enfoque continuo trabaja sobre el punto: así se sabe dónde enfoca.
+                if (region != null) b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
             }
         }
     }
@@ -340,7 +372,7 @@ class CameraController(private val context: Context) {
     }
 
     /** Dispara y guarda el DNG. Devuelve el nombre del fichero. */
-    suspend fun capture(deviceDegrees: Int): String {
+    suspend fun capture(deviceDegrees: Int, onExposureStarted: () -> Unit = {}): String {
         val l = lens ?: throw IllegalStateException("cámara cerrada")
         val dev = device ?: throw IllegalStateException("cámara cerrada")
         val ses = session ?: throw IllegalStateException("cámara cerrada")
@@ -359,6 +391,10 @@ class CameraController(private val context: Context) {
 
         val timeoutMs = expectedExposureNs() / 1_000_000 + 15_000
         ses.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                onExposureStarted()
+            }
+
             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                 resultDeferred.complete(result)
             }

@@ -88,7 +88,11 @@ Diseño del visor (lienzo "RAWcam — visor", pantalla "Visor · propuesta"): la
 
 - Debajo del visor, cuatro valores: EV, exposición, ISO y foco, cada uno en automático o manual por separado. Al tocar uno aparece su escala debajo, con AUTO a la izquierda. ISO por encima de 666 en ámbar (ganancia digital).
 
-- Tocar en el visor enfoca y fija el foco en ese punto; si la exposición es automática, también mide ahí. Doble toque o AUTO en el foco vuelven al enfoque continuo.
+- Punto de enfoque siempre visible: con enfoque automático, el enfoque continuo trabaja sobre una zona que elige la app (el centro por defecto) y el visor la marca con unas esquinas: blancas mientras busca, verdes cuando ha enfocado, ámbar si no lo consigue. El Pixel no informa de dónde enfoca cuando decide él solo, así que esta es la única forma de saberlo; a cambio, el enfoque deja de priorizar caras por su cuenta.
+
+- Tocar mueve el punto y el enfoque continuo sigue allí (si la exposición es automática, también mide ahí). Mantener pulsado fija el enfoque en ese punto ("FOCO · FIJO"). Doble toque o AUTO en el foco vuelven al centro.
+
+- Sonido de obturador y destello del visor al empezar la exposición.
 
 - Los valores mostrados son los aplicados de verdad (tiempo, ISO, distancia de enfoque), sacados del `CaptureResult`.
 

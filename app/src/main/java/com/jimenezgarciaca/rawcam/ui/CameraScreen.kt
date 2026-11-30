@@ -36,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +60,7 @@ class CameraActions(
     val onLens: (String) -> Unit,
     val onToggleFront: () -> Unit,
     val onTapFocus: (Float, Float) -> Unit,
+    val onLockFocus: (Float, Float) -> Unit,
     val onResetFocus: () -> Unit,
     val onTimer: (Int) -> Unit,
     val onGrid: (Boolean) -> Unit,
@@ -107,7 +107,8 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         if (state.showGrid) GridOverlay()
         if (state.showLevel && state.levelUsable) LevelOverlay(state.rollDegrees)
-        state.focusPoint?.let { (u, v) -> FocusBox(u, v, state.readout?.afState) }
+        state.focusPoint?.let { (u, v) -> FocusBox(u, v, state.readout?.afState, state.focusLocked) }
+        if (state.flash) Box(Modifier.fillMaxSize().background(Color(0x99000000)))
         // Capa transparente encima del visor para recibir los toques.
         Box(
             Modifier
@@ -115,6 +116,11 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = { actions.onResetFocus() },
+                        onLongPress = { o ->
+                            if (size.width > 0 && size.height > 0) {
+                                actions.onLockFocus(o.x / size.width, o.y / size.height)
+                            }
+                        },
                         onTap = { o ->
                             if (size.width > 0 && size.height > 0) {
                                 actions.onTapFocus(o.x / size.width, o.y / size.height)
@@ -183,22 +189,42 @@ private fun LevelOverlay(rollDegrees: Float) {
 }
 
 @Composable
-private fun FocusBox(u: Float, v: Float, afState: Int?) {
+private fun FocusBox(u: Float, v: Float, afState: Int?, locked: Boolean) {
     val color = when (afState) {
-        CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED -> Color(0xFF4CAF50)
-        CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> Amber
+        CameraMetadata.CONTROL_AF_STATE_PASSIVE_FOCUSED,
+        CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED,
+        -> Color(0xFF4CAF50)
+        CameraMetadata.CONTROL_AF_STATE_PASSIVE_UNFOCUSED,
+        CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED,
+        -> Amber
         else -> Color.White
     }
     Canvas(Modifier.fillMaxSize()) {
-        val side = 72.dp.toPx()
+        val side = 64.dp.toPx()
         val cx = u * size.width
         val cy = v * size.height
-        drawRect(
-            color,
-            topLeft = Offset(cx - side / 2, cy - side / 2),
-            size = Size(side, side),
-            style = Stroke(width = 2.dp.toPx()),
+        val left = cx - side / 2
+        val top = cy - side / 2
+        val stroke = (if (locked) 3.dp else 1.5.dp).toPx()
+        // Esquinas en vez de cuadro completo, para tapar menos la imagen.
+        val arm = side * 0.28f
+        val corners = listOf(
+            Offset(left, top) to Offset(1f, 1f),
+            Offset(left + side, top) to Offset(-1f, 1f),
+            Offset(left, top + side) to Offset(1f, -1f),
+            Offset(left + side, top + side) to Offset(-1f, -1f),
         )
+        for ((p, d) in corners) {
+            drawLine(color, p, Offset(p.x + d.x * arm, p.y), stroke)
+            drawLine(color, p, Offset(p.x, p.y + d.y * arm), stroke)
+        }
+        if (locked) {
+            drawRect(
+                color,
+                topLeft = Offset(cx - 3.dp.toPx(), cy - 3.dp.toPx()),
+                size = Size(6.dp.toPx(), 6.dp.toPx()),
+            )
+        }
     }
 }
 
@@ -249,7 +275,7 @@ private fun ValuesRow(state: CameraUiState) {
     val focusValue = if (s.focusAuto) state.readout?.focusDiopters else s.focusDiopters
     val focusTag = when {
         !s.focusAuto -> "FOCO"
-        state.focusPoint != null -> "FOCO · FIJO"
+        state.focusLocked -> "FOCO · FIJO"
         else -> "FOCO · AUTO"
     }
 
@@ -406,7 +432,7 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
         Panel.FOCUS -> {
             val minFocus = lens.minFocusDiopters
             Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
-                Pill("AUTO", selected = s.focusAuto && state.focusPoint == null, color = Amber) {
+                Pill("AUTO", selected = s.focusAuto && !state.focusLocked, color = Amber) {
                     actions.onSettings(s.copy(focusAuto = true))
                     actions.onResetFocus()
                 }

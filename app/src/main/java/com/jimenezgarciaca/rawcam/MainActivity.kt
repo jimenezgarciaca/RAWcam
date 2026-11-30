@@ -9,6 +9,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraManager
+import android.media.MediaActionSound
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.OrientationEventListener
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var preview: PreviewView
     private lateinit var orientationListener: OrientationEventListener
     private lateinit var sensorManager: SensorManager
+    private val shutterSound = MediaActionSound()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var openJob: Job? = null
@@ -70,7 +72,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onSettings = ::changeSettings,
             onLens = ::changeLens,
             onToggleFront = ::toggleFront,
-            onTapFocus = ::tapFocus,
+            onTapFocus = { u: Float, v: Float -> moveFocus(u, v, lock = false) },
+            onLockFocus = { u: Float, v: Float -> moveFocus(u, v, lock = true) },
             onResetFocus = ::resetFocus,
             onTimer = { t: Int -> state.timerSeconds = t; prefs.save(state) },
             onGrid = { v: Boolean -> state.showGrid = v; prefs.save(state) },
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        shutterSound.load(MediaActionSound.SHUTTER_CLICK)
         prefs = Prefs(this)
         prefs.load(state)
         controller = CameraController(applicationContext)
@@ -142,6 +146,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     override fun onDestroy() {
         scope.cancel()
         controller.release()
+        shutterSound.release()
         super.onDestroy()
     }
 
@@ -167,11 +172,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         state.lensId = lens.id
         if (!lens.isFront) state.lastBackLensId = lens.id
         state.focusPoint = null
+        state.focusLocked = false
         val previous = openJob
         openJob = scope.launch {
             previous?.cancelAndJoin()
             try {
                 controller.open(lens, t, state.settings)
+                showDefaultFocusPoint()
                 updatePlanned()
             } catch (e: CancellationException) {
                 throw e
@@ -186,10 +193,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         state.plannedDeviationEv = controller.exposureDeviationEv(state.settings)
     }
 
+    /** Con enfoque automático, el recuadro arranca en el centro. */
+    private fun showDefaultFocusPoint() {
+        state.focusLocked = false
+        state.focusPoint = if (state.settings.focusAuto && controller.supportsFocusPoint()) 0.5f to 0.5f else null
+    }
+
     private fun changeSettings(s: ShotSettings) {
-        if (!s.focusAuto) state.focusPoint = null
+        val focusModeChanged = s.focusAuto != state.settings.focusAuto
         state.settings = s
         controller.setSettings(s)
+        if (focusModeChanged) showDefaultFocusPoint()
         updatePlanned()
         prefs.save(state)
     }
@@ -214,22 +228,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (target != null) changeLens(target.id)
     }
 
-    private fun tapFocus(u: Float, v: Float) {
+    private fun moveFocus(u: Float, v: Float, lock: Boolean) {
         state.panel = null
         if (!state.settings.focusAuto) {
-            state.message = "Enfoque manual: toca AUTO en el foco para enfocar con un toque"
+            state.message = "Enfoque manual: toca AUTO en el foco para elegir el punto"
             return
         }
-        if (controller.focusAt(u, v)) {
+        if (controller.setFocusPoint(u, v, lock)) {
             state.focusPoint = u to v
+            state.focusLocked = lock
         } else {
             state.message = "Esta cámara no permite elegir el punto de enfoque"
         }
     }
 
     private fun resetFocus() {
-        state.focusPoint = null
         controller.resetFocus()
+        showDefaultFocusPoint()
     }
 
     private fun shoot() {
@@ -243,7 +258,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 state.countdown = 0
                 val exposure = controller.expectedExposureNs()
                 state.busyMessage = if (exposure >= 500_000_000L) "Exponiendo ${shutterLabel(exposure)}…" else "Guardando…"
-                val file = controller.capture(deviceDegrees)
+                val file = controller.capture(deviceDegrees) {
+                    // Hilo de cámara: sonido y destello al empezar la exposición.
+                    shutterSound.play(MediaActionSound.SHUTTER_CLICK)
+                    runOnUiThread { flashViewfinder() }
+                }
                 state.message = "Guardado: $file"
             } catch (e: CancellationException) {
                 throw e
@@ -253,6 +272,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 state.countdown = 0
                 state.busyMessage = null
             }
+        }
+    }
+
+    private fun flashViewfinder() {
+        state.flash = true
+        scope.launch {
+            delay(120)
+            state.flash = false
         }
     }
 

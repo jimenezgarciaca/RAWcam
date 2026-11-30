@@ -32,8 +32,17 @@ class CameraUiState {
     var message by mutableStateOf<String?>(null)
     var hasPermission by mutableStateOf(false)
 
-    /** Punto de enfoque fijado con un toque, en coordenadas 0-1 del visor. */
+    /**
+     * Punto de enfoque en coordenadas 0-1 del visor. Nulo con enfoque manual o
+     * en cámaras sin zona de enfoque.
+     */
     var focusPoint by mutableStateOf<Pair<Float, Float>?>(null)
+
+    /** Enfoque fijado en el punto (mantener pulsado). */
+    var focusLocked by mutableStateOf(false)
+
+    /** Destello breve del visor al disparar. */
+    var flash by mutableStateOf(false)
 
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
