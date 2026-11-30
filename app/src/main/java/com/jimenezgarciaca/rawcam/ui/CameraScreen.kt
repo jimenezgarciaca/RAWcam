@@ -265,7 +265,8 @@ private fun smooth(values: IntArray): FloatArray = FloatArray(values.size) { i -
 
 /**
  * Histograma del RAW. Eje horizontal: EV por debajo de la saturación (0 a la
- * derecha, una línea por paso). Relleno: verde; líneas: rojo y azul. A la
+ * derecha, una línea por paso). Una sola curva: cada bloque cuenta por su
+ * canal más alto, el primero en saturar. A la
  * izquierda, porcentaje en negro; a la derecha, margen hasta saturar o
  * porcentaje quemado. Botón ETTR.
  */
@@ -292,7 +293,7 @@ private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
                 .background(Color(0xFF121416)),
         ) {
             val st = stats ?: return@Canvas
-            val bins = st.histogram[0].size
+            val bins = st.histogram.size
             val span = RawAnalyzer.EV_SPAN.toInt()
             // Una línea por EV; más marcadas cada 2 EV.
             for (ev in 1 until span) {
@@ -300,27 +301,18 @@ private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
                 val c = if (ev % 2 == 0) Color(0x44FFFFFF) else Color(0x1FFFFFFF)
                 drawLine(c, Offset(x, 0f), Offset(x, size.height), 1f)
             }
-            val curves = st.histogram.map { smooth(it) }
+            val curve = smooth(st.histogram)
             var peak = 1f
-            for (ch in curves) for (c in ch) if (c > peak) peak = c
+            for (c in curve) if (c > peak) peak = c
             fun y(count: Float) = size.height * (1f - kotlin.math.sqrt(count / peak))
             fun x(bin: Int) = size.width * (bin + 0.5f) / bins
-            // Verde relleno (en el RAW es el canal con más señal y más muestras).
             val fill = Path().apply {
                 moveTo(x(0), size.height)
-                for (b in 0 until bins) lineTo(x(b), y(curves[1][b]))
+                for (b in 0 until bins) lineTo(x(b), y(curve[b]))
                 lineTo(x(bins - 1), size.height)
                 close()
             }
-            drawPath(fill, Color(0x8881C784))
-            for ((index, color) in listOf(0 to Color(0xFFE57373), 2 to Color(0xFF64B5F6))) {
-                var previous: Offset? = null
-                for (b in 0 until bins) {
-                    val point = Offset(x(b), y(curves[index][b]))
-                    previous?.let { drawLine(color, it, point, 1.5.dp.toPx()) }
-                    previous = point
-                }
-            }
+            drawPath(fill, Color(0xAADDDDDD))
             if (st.clippedFraction > 0f) {
                 drawLine(Color(0xFFFF1744), Offset(size.width - 1.dp.toPx(), 0f), Offset(size.width - 1.dp.toPx(), size.height), 3.dp.toPx())
             }

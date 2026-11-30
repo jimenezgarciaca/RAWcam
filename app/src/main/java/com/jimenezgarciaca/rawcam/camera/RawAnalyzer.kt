@@ -9,8 +9,11 @@ import kotlin.math.log2
 
 /** Estadísticas de un frame RAW del preview. */
 class RawStats(
-    /** Histograma por canal (0 = R, 1 = G, 2 = B), de sombras (izquierda) a saturación (derecha). */
-    val histogram: Array<IntArray>,
+    /**
+     * Histograma único, de sombras (izquierda) a saturación (derecha). Cada
+     * bloque 2x2 cuenta por su canal más alto, que es el primero en saturar.
+     */
+    val histogram: IntArray,
     /** Fracción de bloques 2x2 con algún canal saturado. */
     val clippedFraction: Float,
     /** Fracción de muestras pegadas al nivel de negro. */
@@ -98,7 +101,7 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
         val plane = image.planes[0]
         val buffer = plane.buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val rowStride = plane.rowStride / 2
-        val histogram = Array(3) { IntArray(BINS) }
+        val histogram = IntArray(BINS)
         val mask = BooleanArray(MASK_W * MASK_H)
         var clippedBlocks = 0
         var shadowSamples = 0
@@ -128,9 +131,6 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
                     val fraction = s / range
                     if (fraction > blockMax) blockMax = fraction
                     val c = channel[i]
-                    val ev = if (s <= 0.5f) EV_SPAN else log2(range / s)
-                    val bin = ((1f - ev / EV_SPAN) * BINS).toInt().coerceIn(0, BINS - 1)
-                    histogram[c][bin]++
                     if (c == 1) {
                         val g = fraction.coerceAtLeast(0f)
                         greenSum += g
@@ -143,6 +143,8 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
                     if (s <= 2f) shadowSamples++
                     samples++
                 }
+                val blockEv = if (blockMax <= 0f) EV_SPAN else log2(1f / blockMax)
+                histogram[((1f - blockEv / EV_SPAN) * BINS).toInt().coerceIn(0, BINS - 1)]++
                 if (blockClipped) {
                     clippedBlocks++
                     // Índice de la máscara según la posición real en el sensor, no en la rejilla.

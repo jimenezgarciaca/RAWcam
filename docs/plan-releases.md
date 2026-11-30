@@ -116,7 +116,7 @@ Estado (30 de noviembre de 2026): escrita en `main`, pendiente de probar.
 
 Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el preview pide un RAW de cada diez frames (3 por segundo) y se analiza una muestra de bloques 2x2 del patrón Bayer.
 
-- Histograma del RAW debajo del visor, en EV por debajo de la saturación (8 EV, una línea por paso, saturación a la derecha; verde relleno, rojo y azul en línea, suavizado), con el porcentaje en negro y, a la derecha, el margen hasta la saturación o el porcentaje quemado en rojo.
+- Histograma del RAW debajo del visor, en EV por debajo de la saturación (8 EV, una línea por paso, saturación a la derecha, suavizado). Una sola curva: cada bloque 2x2 cuenta por su canal más alto, que es el primero en saturar; con el tamaño disponible, tres canales no aportaban lectura. A la izquierda, el porcentaje en negro; a la derecha, el margen hasta la saturación o el porcentaje quemado en rojo.
 
 - Aviso de quemado sobre el visor: las zonas saturadas en el RAW parpadean en rojo. Se puede apagar en Ajustes. Sustituye a las cebras: marca lo que se quema en el DNG, no en la imagen procesada.
 
@@ -141,6 +141,8 @@ Pendiente de empezar: antes hay que cerrar la release 2 con las pruebas de los �
 - GPS en los metadatos (pendiente desde la release 1).
 
 - Logo de la app (icono del lanzador).
+
+- Uso en horizontal con disposición propia (lienzo "RAWcam — visor", pantalla "Horizontal B"): visor 4:3 a la izquierda; a la derecha histograma, valores en 2x2, escala, objetivos y ETTR; disparador en el borde derecho. La app gira con el móvil sin cerrar la cámara; hay que adaptar al giro de la pantalla la imagen del visor, el enfoque al tocar y el aviso de quemado.
 
 Descartado (30 de noviembre de 2026): modos personalizados C1-C3, porque añaden menús a una interfaz que se ha querido mínima, y disparo con mando Bluetooth, porque la mayoría de mandos se presentan como teclas de volumen y esas ya disparan.
 
