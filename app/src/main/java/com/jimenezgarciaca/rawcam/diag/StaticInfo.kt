@@ -162,6 +162,7 @@ fun describeCamera(manager: CameraManager, target: CameraTarget): Section {
     }
 
     // Sensor
+    lines += "Orientación del sensor: ${c.get(CC.SENSOR_ORIENTATION) ?: "?"}°"
     c.get(CC.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let {
         lines += "Rango de exposición: ${formatExposure(it.lower)} a ${formatExposure(it.upper)} (${it.lower} a ${it.upper} ns)"
     } ?: run { lines += "Rango de exposición: no informado" }

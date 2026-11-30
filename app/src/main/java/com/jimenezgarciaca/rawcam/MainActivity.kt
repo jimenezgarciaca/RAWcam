@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.hypot
 
 class MainActivity : ComponentActivity(), SensorEventListener {
     private val state = CameraUiState()
@@ -166,7 +167,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         state.lensId = lens.id
         if (!lens.isFront) state.lastBackLensId = lens.id
         state.focusPoint = null
-        preview.setSensorTransform(lens.sensorOrientation, lens.isFront)
         val previous = openJob
         openJob = scope.launch {
             previous?.cancelAndJoin()
@@ -271,6 +271,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         val x = event.values[0].toDouble()
         val y = event.values[1].toDouble()
+        // Con el móvil casi plano (apuntando arriba o abajo) el giro no tiene sentido.
+        val usable = hypot(x, y) > 3.0
+        if (usable != state.levelUsable) state.levelUsable = usable
+        if (!usable) return
         val roll = Math.toDegrees(atan2(x, y)).toFloat()
         if (abs(roll - state.rollDegrees) > 0.2f) state.rollDegrees = roll
     }

@@ -34,20 +34,13 @@ class PreviewView(
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
-    /** Giro del sensor respecto a la pantalla en vertical y espejo para la frontal. */
-    fun setSensorTransform(sensorOrientation: Int, mirror: Boolean) {
-        renderer.rotation = sensorOrientation
-        renderer.mirror = mirror
-        requestRender()
-    }
+    // El giro del sensor y el espejo de la frontal no se aplican aquí: Camera2
+    // los marca en cada buffer y ya vienen en la matriz de getTransformMatrix().
 
     private class PreviewRenderer(
         private val view: GLSurfaceView,
         private val onSurfaceTexture: (SurfaceTexture) -> Unit,
     ) : GLSurfaceView.Renderer {
-
-        @Volatile var rotation = 90
-        @Volatile var mirror = false
 
         private var program = 0
         private var textureId = 0
@@ -89,8 +82,6 @@ class PreviewView(
             texture.getTransformMatrix(texMatrix)
 
             Matrix.setIdentityM(mvpMatrix, 0)
-            if (mirror) Matrix.scaleM(mvpMatrix, 0, -1f, 1f, 1f)
-            Matrix.rotateM(mvpMatrix, 0, -rotation.toFloat(), 0f, 0f, 1f)
 
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)

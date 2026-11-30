@@ -437,7 +437,7 @@ class LiveTests(
                         "escrito en ${formatMs(writeNs)}, " +
                         "${dngResult.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { formatExposure(it) } ?: "?"}, " +
                         "ISO ${dngResult.get(CaptureResult.SENSOR_SENSITIVITY) ?: "?"}, " +
-                        "mapa de sombreado en el resultado: ${if (hasMap) "sí (${shadingMap!!.columnCount}x${shadingMap.rowCount})" else "no"}"
+                        "mapa de sombreado en el resultado: ${if (hasMap) "sí (${shadingMap.columnCount}x${shadingMap.rowCount})" else "no"}"
                     noise?.let { profile ->
                         lines += "Perfil de ruido de esa captura (S, O por canal): " + profile.joinToString("; ") {
                             String.format(Locale.ROOT, "%.3g, %.3g", it.first, it.second)

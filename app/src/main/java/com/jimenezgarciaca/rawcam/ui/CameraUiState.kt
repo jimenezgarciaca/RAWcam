@@ -23,6 +23,9 @@ class CameraUiState {
     var showSettings by mutableStateOf(false)
     var readout by mutableStateOf<Readout?>(null)
     var rollDegrees by mutableStateOf(0f)
+
+    /** Falso con el móvil casi plano: el nivel no se dibuja. */
+    var levelUsable by mutableStateOf(true)
     var panel by mutableStateOf<Panel?>(null)
     var countdown by mutableStateOf(0)
     var busyMessage by mutableStateOf<String?>(null)

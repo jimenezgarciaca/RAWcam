@@ -106,7 +106,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
     ) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         if (state.showGrid) GridOverlay()
-        if (state.showLevel) LevelOverlay(state.rollDegrees)
+        if (state.showLevel && state.levelUsable) LevelOverlay(state.rollDegrees)
         state.focusPoint?.let { (u, v) -> FocusBox(u, v, state.readout?.afState) }
         // Capa transparente encima del visor para recibir los toques.
         Box(
