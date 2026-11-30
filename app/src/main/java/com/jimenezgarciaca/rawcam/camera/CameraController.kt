@@ -460,6 +460,13 @@ class CameraController(private val context: Context) {
         val region = if (s.focusAuto) regionFor(l, fu, fv) else null
         b.set(CaptureRequest.CONTROL_MODE, CM.CONTROL_MODE_AUTO)
         b.set(CaptureRequest.CONTROL_AWB_MODE, CM.CONTROL_AWB_MODE_AUTO)
+        // El visor debe enseñar el mismo encuadre que el RAW: sin la corrección
+        // de distorsión ni la estabilización electrónica, que recortan la imagen
+        // procesada y no el RAW.
+        if (CM.DISTORTION_CORRECTION_MODE_OFF in (l.chars.get(CC.DISTORTION_CORRECTION_AVAILABLE_MODES) ?: IntArray(0))) {
+            b.set(CaptureRequest.DISTORTION_CORRECTION_MODE, CM.DISTORTION_CORRECTION_MODE_OFF)
+        }
+        b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CM.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
         if (s.exposureFullyAuto) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CM.CONTROL_AE_MODE_ON)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, s.evSteps)

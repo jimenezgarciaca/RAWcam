@@ -275,14 +275,14 @@ private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(64.dp)
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.width(52.dp)) {
             Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 13.sp, maxLines = 1)
-            Text("en negro", color = Dim, fontSize = 10.sp, maxLines = 1)
+            Text("negros", color = Dim, fontSize = 10.sp, maxLines = 1)
         }
         Canvas(
             Modifier

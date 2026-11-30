@@ -200,6 +200,8 @@ fun describeCamera(manager: CameraManager, target: CameraTarget): Section {
     c.get(CC.LENS_INFO_HYPERFOCAL_DISTANCE)?.let { lines += "Hiperfocal: $it dioptrías" }
     lines += "Calibración del enfoque: ${focusCalibrationName(c.get(CC.LENS_INFO_FOCUS_DISTANCE_CALIBRATION))}"
     lines += "Datos de distorsión de lente: ${if (c.get(CC.LENS_DISTORTION) != null) "sí" else "no"}"
+    lines += "Modos de corrección de distorsión: ${c.get(CC.DISTORTION_CORRECTION_AVAILABLE_MODES)?.joinToString(", ") ?: "no informado"}"
+    lines += "Modos de estabilización: vídeo ${c.get(CC.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.joinToString(", ") ?: "?"}, óptica ${c.get(CC.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.joinToString(", ") ?: "?"}"
 
     // Controles
     c.get(CC.CONTROL_AE_COMPENSATION_RANGE)?.let { range ->
