@@ -62,6 +62,11 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
 
     private val stepX = ((width / GRID_W) and 1.inv()).coerceAtLeast(2)
     private val stepY = ((height / GRID_H) and 1.inv()).coerceAtLeast(2)
+
+    // La rejilla de muestreo no cubre exactamente todo el sensor: se centra
+    // (con desplazamiento par, para no romper el patrón Bayer).
+    private val offsetX = (((width - GRID_W * stepX) / 2) and 1.inv()).coerceAtLeast(0)
+    private val offsetY = (((height - GRID_H * stepY) / 2) and 1.inv()).coerceAtLeast(0)
     private val maxima = IntArray(GRID_W * GRID_H)
 
     fun analyze(image: Image): RawStats {
@@ -78,10 +83,10 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
         var blocks = 0
 
         for (gy in 0 until GRID_H) {
-            val y = gy * stepY
+            val y = offsetY + gy * stepY
             if (y + 1 >= height) break
             for (gx in 0 until GRID_W) {
-                val x = gx * stepX
+                val x = offsetX + gx * stepX
                 if (x + 1 >= width) break
                 var blockMax = 0f
                 var blockClipped = false
@@ -108,7 +113,10 @@ class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private 
                 }
                 if (blockClipped) {
                     clippedBlocks++
-                    mask[(gy * MASK_H / GRID_H) * MASK_W + gx * MASK_W / GRID_W] = true
+                    // Índice de la máscara según la posición real en el sensor, no en la rejilla.
+                    val mx = ((x + 1) * MASK_W / width).coerceIn(0, MASK_W - 1)
+                    val my = ((y + 1) * MASK_H / height).coerceIn(0, MASK_H - 1)
+                    mask[my * MASK_W + mx] = true
                 }
                 maxima[blocks++] = (blockMax.coerceIn(0f, 1f) * 65535).toInt()
             }
