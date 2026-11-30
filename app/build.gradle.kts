@@ -16,14 +16,18 @@ android {
         versionName = "0.1.0"
     }
 
+    // La clave de publicación no está en el repositorio: el workflow la
+    // decodifica de los secretos de GitHub y pasa su ruta y su contraseña
+    // por variables de entorno. Sin ellas, el APK release sale sin firmar.
+    val keystorePath: String? = System.getenv("SIGNING_KEYSTORE_PATH")
     signingConfigs {
-        // Clave de depuración versionada para que los APK de CI se puedan
-        // instalar unos encima de otros. No es una clave de publicación.
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "rawcam"
+                keyPassword = System.getenv("SIGNING_STORE_PASSWORD")
+            }
         }
     }
 
@@ -34,6 +38,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 

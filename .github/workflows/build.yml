@@ -28,7 +28,8 @@ jobs:
       - name: Compilar APK de depuración
         run: ./gradlew --no-daemon assembleDebug
 
-  # main (o ejecución manual): compila y publica el APK en la release "ultima".
+  # main (o ejecución manual): compila el APK release firmado con la clave de
+  # los secretos y lo publica en la release "ultima".
   # Se usa una release y no un artefacto porque la cuota de artefactos
   # de la cuenta está llena.
   publish:
@@ -46,18 +47,36 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Compilar APK de depuración
-        run: ./gradlew --no-daemon assembleDebug
+      - name: Preparar la clave de firma
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ] || [ -z "$SIGNING_STORE_PASSWORD" ]; then
+            echo "::error::Faltan los secretos SIGNING_KEYSTORE_BASE64 y SIGNING_STORE_PASSWORD"
+            exit 1
+          fi
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/rawcam.jks"
+
+      - name: Compilar APK firmado
+        env:
+          SIGNING_KEYSTORE_PATH: ${{ runner.temp }}/rawcam.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Borrar la clave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/rawcam.jks"
 
       - name: Publicar en la release "ultima"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk rawcam.apk
+          cp app/build/outputs/apk/release/app-release.apk rawcam.apk
           gh release delete diag --cleanup-tag --yes || true
           gh release delete ultima --cleanup-tag --yes || true
           gh release create ultima rawcam.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "RAWcam ${GITHUB_REF_NAME} (${GITHUB_SHA::7})" \
-            --notes "APK de depuración generado desde ${GITHUB_REF_NAME} en ${GITHUB_SHA}."
+            --notes "APK firmado generado desde ${GITHUB_REF_NAME} en ${GITHUB_SHA}."

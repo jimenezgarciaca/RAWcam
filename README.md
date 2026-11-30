@@ -10,4 +10,6 @@ La app de diagnóstico de la release 0 sigue disponible desde Ajustes.
 
 ## Compilación
 
-GitHub Actions compila el APK de depuración en cada push a `main` y lo publica como `rawcam.apk` en la release `ultima` del repositorio (se sustituye en cada push). También se puede lanzar a mano desde la pestaña Actions sobre cualquier rama. El APK se firma con `app/debug.keystore`, una clave de depuración versionada para que las nuevas versiones se instalen encima de las anteriores. No es una clave de publicación.
+GitHub Actions compila el APK release en cada push a `main` y lo publica como `rawcam.apk` en la release `ultima` del repositorio (se sustituye en cada push). También se puede lanzar a mano desde la pestaña Actions sobre cualquier rama. En los pull requests solo compila, sin permisos de escritura ni acceso a secretos.
+
+El APK se firma con una clave que no está en el repositorio. El workflow la toma de dos secretos del repositorio: `SIGNING_KEYSTORE_BASE64` (el almacén PKCS12 en base64) y `SIGNING_STORE_PASSWORD`. El alias de la clave es `rawcam`.
