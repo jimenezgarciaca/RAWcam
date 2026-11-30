@@ -203,7 +203,15 @@ private fun FocusBox(u: Float, v: Float, afState: Int?) {
 }
 
 @Composable
-private fun ValueCell(value: String, label: String, selected: Boolean, valueColor: Color, modifier: Modifier, onClick: () -> Unit) {
+private fun ValueCell(
+    value: String,
+    label: String,
+    selected: Boolean,
+    valueColor: Color,
+    modifier: Modifier,
+    labelColor: Color = Dim,
+    onClick: () -> Unit,
+) {
     Column(
         modifier
             .height(56.dp)
@@ -217,7 +225,7 @@ private fun ValueCell(value: String, label: String, selected: Boolean, valueColo
             fontSize = 17.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
-        Text(label, color = Dim, fontSize = 10.sp, letterSpacing = 0.6.sp)
+        Text(label, color = labelColor, fontSize = 10.sp, letterSpacing = 0.6.sp)
         Spacer(Modifier.height(4.dp))
         Box(
             Modifier
@@ -245,6 +253,15 @@ private fun ValuesRow(state: CameraUiState) {
         else -> "FOCO · AUTO"
     }
 
+    // Si el parámetro automático llega a su límite, la foto saldrá sobre o
+    // subexpuesta respecto a lo medido: se avisa en su etiqueta.
+    val deviation = state.plannedDeviationEv
+    val deviationText = when {
+        deviation >= 0.3 -> "SOBREEXP. +" + String.format(java.util.Locale.ROOT, "%.1f", deviation).replace('.', ',')
+        deviation <= -0.3 -> "SUBEXP. " + String.format(java.util.Locale.ROOT, "%.1f", deviation).replace('.', ',')
+        else -> null
+    }
+
     fun toggle(p: Panel) {
         state.panel = if (state.panel == p) null else p
     }
@@ -259,17 +276,19 @@ private fun ValuesRow(state: CameraUiState) {
         ) { toggle(Panel.EV) }
         ValueCell(
             exposure?.let { shutterLabel(it) } ?: "—",
-            if (s.shutterAuto) "EXPOSICIÓN · AUTO" else "EXPOSICIÓN",
+            if (s.shutterAuto) deviationText ?: "EXPOSICIÓN · AUTO" else "EXPOSICIÓN",
             state.panel == Panel.SHUTTER,
-            Color.White,
+            if (s.shutterAuto && deviationText != null) Amber else Color.White,
             Modifier.weight(1f),
+            labelColor = if (s.shutterAuto && deviationText != null) Amber else Dim,
         ) { toggle(Panel.SHUTTER) }
         ValueCell(
             iso?.toString() ?: "—",
-            if (s.isoAuto) "ISO · AUTO" else "ISO",
+            if (s.isoAuto) deviationText ?: "ISO · AUTO" else "ISO",
             state.panel == Panel.ISO,
-            if (digital) Amber else Color.White,
+            if (digital || (s.isoAuto && deviationText != null)) Amber else Color.White,
             Modifier.weight(1f),
+            labelColor = if (s.isoAuto && deviationText != null) Amber else Dim,
         ) { toggle(Panel.ISO) }
         ValueCell(
             focusValue?.let { focusLabel(it) } ?: "—",

@@ -78,7 +78,9 @@ Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilad
 
 ## Release 1 — Captura manual básica (MVP)
 
-Estado (30 de noviembre de 2026): escrita en la rama `release-1` con el diseño de visor acordado, pendiente de compilar y probar. Falta el GPS en los metadatos. Con la exposición parcialmente manual, el parámetro automático se calcula con la última medición del AE, que queda fijada mientras no se vuelva a la exposición automática.
+Estado (30 de noviembre de 2026): cerrada y unida a `main`. Probado en el Pixel 8: visor derecho en las cuatro cámaras, enfoque con un toque en 0,5x, 1x y 2x, orientación del DNG en vertical y horizontal, exposición manual de 2 s y disparo con los botones de volumen. Pendiente: GPS en los metadatos.
+
+Limitación conocida: con la exposición parcialmente manual, el parámetro automático se calcula con la última medición del AE, que queda fijada mientras no se vuelva a la exposición automática. Si ese parámetro llega a su límite (por ejemplo, 2 s con ISO automático en una escena interior pide un ISO por debajo del mínimo de 21), la foto sale sobreexpuesta; la etiqueta del valor automático lo avisa en ámbar con los EV de diferencia. En la prueba de 2 s, entre el 26 y el 36 % de los píxeles salieron quemados en el RAW.
 
 Diseño del visor (lienzo "RAWcam — visor", pantalla "Visor · propuesta"): la imagen manda y nada la tapa salvo rejilla, nivel y el recuadro de enfoque.
 

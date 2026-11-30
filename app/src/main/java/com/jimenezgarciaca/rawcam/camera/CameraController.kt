@@ -34,6 +34,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -266,6 +267,20 @@ class CameraController(private val context: Context) {
             exposure = PREVIEW_MAX_EXPOSURE_NS.toDouble()
         }
         return exposure.toLong() to iso.roundToInt()
+    }
+
+    /**
+     * Con exposición parcialmente manual, diferencia en EV entre lo que se
+     * aplicará y lo medido (positiva: sobreexpuesta). Aparece cuando el
+     * parámetro automático choca con su límite. Cero en los demás casos.
+     */
+    fun exposureDeviationEv(s: ShotSettings = settings): Double {
+        if (s.exposureFullyAuto || s.exposureFullyManual) return 0.0
+        val stepEv = lens?.chars?.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
+        val m = metering
+        val target = m.exposureNs.toDouble() * m.iso * 2.0.pow(s.evSteps * stepEv)
+        val (exposure, iso) = resolveExposure(s)
+        return log2(exposure.toDouble() * iso / target)
     }
 
     /** Duración prevista de la exposición del próximo disparo. */

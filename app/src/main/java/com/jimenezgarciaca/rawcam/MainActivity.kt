@@ -183,6 +183,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun updatePlanned() {
         state.planned = if (state.settings.exposureFullyAuto) null else controller.resolveExposure(state.settings)
+        state.plannedDeviationEv = controller.exposureDeviationEv(state.settings)
     }
 
     private fun changeSettings(s: ShotSettings) {

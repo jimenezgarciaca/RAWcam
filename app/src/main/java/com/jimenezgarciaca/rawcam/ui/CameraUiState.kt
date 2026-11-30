@@ -38,6 +38,9 @@ class CameraUiState {
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
 
+    /** Desviación en EV cuando el parámetro automático llega a su límite. */
+    var plannedDeviationEv by mutableStateOf(0.0)
+
     val lens: Lens? get() = lenses.firstOrNull { it.id == lensId }
 }
 
