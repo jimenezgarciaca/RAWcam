@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -254,21 +255,34 @@ private fun percentText(fraction: Float): String {
     return text.replace('.', ',') + " %"
 }
 
-/** Histograma del RAW (en EV, saturación a la derecha), sombras, quemado y ETTR. */
+/** Media móvil de 3 bins: en las sombras de un RAW de 10 bits hay pocos niveles y salen picos. */
+private fun smooth(values: IntArray): FloatArray = FloatArray(values.size) { i ->
+    val a = values[(i - 1).coerceAtLeast(0)]
+    val b = values[i]
+    val c = values[(i + 1).coerceAtMost(values.size - 1)]
+    (a + 2 * b + c) / 4f
+}
+
+/**
+ * Histograma del RAW. Eje horizontal: EV por debajo de la saturación (0 a la
+ * derecha, una línea por paso). Relleno: verde; líneas: rojo y azul. A la
+ * izquierda, porcentaje en negro; a la derecha, margen hasta saturar o
+ * porcentaje quemado. Botón ETTR.
+ */
 @Composable
 private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
     val stats = state.stats
     Row(
         Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(60.dp)
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(Modifier.width(50.dp)) {
-            Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 13.sp)
-            Text("sombras", color = Dim, fontSize = 10.sp)
+        Column(Modifier.width(52.dp)) {
+            Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 13.sp, maxLines = 1)
+            Text("en negro", color = Dim, fontSize = 10.sp, maxLines = 1)
         }
         Canvas(
             Modifier
@@ -279,32 +293,41 @@ private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
         ) {
             val st = stats ?: return@Canvas
             val bins = st.histogram[0].size
-            // Una línea por EV.
-            for (ev in 1 until RawAnalyzer.EV_SPAN.toInt()) {
+            val span = RawAnalyzer.EV_SPAN.toInt()
+            // Una línea por EV; más marcadas cada 2 EV.
+            for (ev in 1 until span) {
                 val x = size.width * (1f - ev / RawAnalyzer.EV_SPAN)
-                drawLine(Color(0x22FFFFFF), Offset(x, 0f), Offset(x, size.height), 1f)
+                val c = if (ev % 2 == 0) Color(0x44FFFFFF) else Color(0x1FFFFFFF)
+                drawLine(c, Offset(x, 0f), Offset(x, size.height), 1f)
             }
+            val curves = st.histogram.map { smooth(it) }
             var peak = 1f
-            for (ch in st.histogram) for (c in ch) if (c > peak) peak = c.toFloat()
-            val colors = listOf(Color(0xFFE57373), Color(0xFF81C784), Color(0xFF64B5F6))
-            for ((index, channel) in st.histogram.withIndex()) {
+            for (ch in curves) for (c in ch) if (c > peak) peak = c
+            fun y(count: Float) = size.height * (1f - kotlin.math.sqrt(count / peak))
+            fun x(bin: Int) = size.width * (bin + 0.5f) / bins
+            // Verde relleno (en el RAW es el canal con más señal y más muestras).
+            val fill = Path().apply {
+                moveTo(x(0), size.height)
+                for (b in 0 until bins) lineTo(x(b), y(curves[1][b]))
+                lineTo(x(bins - 1), size.height)
+                close()
+            }
+            drawPath(fill, Color(0x8881C784))
+            for ((index, color) in listOf(0 to Color(0xFFE57373), 2 to Color(0xFF64B5F6))) {
                 var previous: Offset? = null
                 for (b in 0 until bins) {
-                    val x = size.width * (b + 0.5f) / bins
-                    // Raíz cuadrada para que se vean también los tonos con pocos píxeles.
-                    val y = size.height * (1f - kotlin.math.sqrt(channel[b] / peak))
-                    val point = Offset(x, y)
-                    previous?.let { drawLine(colors[index], it, point, 1.5.dp.toPx()) }
+                    val point = Offset(x(b), y(curves[index][b]))
+                    previous?.let { drawLine(color, it, point, 1.5.dp.toPx()) }
                     previous = point
                 }
             }
             if (st.clippedFraction > 0f) {
-                drawLine(Amber, Offset(size.width - 1.dp.toPx(), 0f), Offset(size.width - 1.dp.toPx(), size.height), 2.dp.toPx())
+                drawLine(Color(0xFFFF1744), Offset(size.width - 1.dp.toPx(), 0f), Offset(size.width - 1.dp.toPx(), size.height), 3.dp.toPx())
             }
         }
         val clipped = stats != null && stats.clippedFraction > 0.0005f
         val headroom = stats?.headroomEv
-        Column(Modifier.width(58.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.width(60.dp), horizontalAlignment = Alignment.End) {
             Text(
                 when {
                     stats == null -> "—"
@@ -312,10 +335,11 @@ private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
                     headroom != null -> "+" + String.format(Locale.ROOT, "%.1f", headroom).replace('.', ',') + " EV"
                     else -> "—"
                 },
-                color = if (clipped) Amber else Color.White,
+                color = if (clipped) Color(0xFFFF5252) else Color.White,
                 fontSize = 13.sp,
+                maxLines = 1,
             )
-            Text(if (clipped) "quemado" else "margen", color = if (clipped) Amber else Dim, fontSize = 10.sp)
+            Text(if (clipped) "quemado" else "margen", color = if (clipped) Color(0xFFFF5252) else Dim, fontSize = 10.sp, maxLines = 1)
         }
         Pill("ETTR", selected = false, onClick = actions.onEttr)
     }

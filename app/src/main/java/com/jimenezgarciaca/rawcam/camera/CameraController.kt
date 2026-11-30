@@ -101,7 +101,7 @@ class CameraController(private val context: Context) {
     @Volatile
     private var analyzer: RawAnalyzer? = null
 
-    /** Se llama en el hilo de cámara con cada análisis (unas 5 veces por segundo). */
+    /** Se llama en el hilo de cámara con cada análisis (3 veces por segundo). */
     var onStats: ((RawStats) -> Unit)? = null
 
     /** Exposición × ISO de los últimos frames del preview, por marca de tiempo (solo hilo de cámara). */
@@ -297,13 +297,13 @@ class CameraController(private val context: Context) {
                 ses.setRepeatingRequest(previewOnly, previewCallback, thread.handler)
                 return
             }
-            // Uno de cada seis frames lleva también el RAW para el análisis (unos 5 por segundo).
+            // Uno de cada diez frames lleva también el RAW para el análisis (3 por segundo).
             val withRaw = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
                 addTarget(reader.surface)
                 applySettings(this, settings, forPreview = true)
             }.build()
-            val burst = List(5) { previewOnly } + withRaw
+            val burst = List(9) { previewOnly } + withRaw
             ses.setRepeatingBurst(burst, previewCallback, thread.handler)
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo iniciar el preview", e)

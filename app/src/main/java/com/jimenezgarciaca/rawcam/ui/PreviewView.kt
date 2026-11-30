@@ -37,7 +37,7 @@ class PreviewView(
     // El giro del sensor y el espejo de la frontal no se aplican aquí: Camera2
     // los marca en cada buffer y ya vienen en la matriz de getTransformMatrix().
 
-    /** Activa el focus peaking: resalta en rojo los bordes nítidos. */
+    /** Activa el focus peaking: resalta en verde los bordes nítidos. */
     fun setPeaking(enabled: Boolean) {
         renderer.peaking = enabled
         requestRender()
@@ -186,7 +186,7 @@ class PreviewView(
                     float gx = luma(vTexCoord + vec2(uTexel.x, 0.0)) - luma(vTexCoord - vec2(uTexel.x, 0.0));
                     float gy = luma(vTexCoord + vec2(0.0, uTexel.y)) - luma(vTexCoord - vec2(0.0, uTexel.y));
                     if (abs(gx) + abs(gy) > 0.22) {
-                        c = vec4(1.0, 0.15, 0.15, 1.0);
+                        c = vec4(0.2, 1.0, 0.3, 1.0);
                     }
                 }
                 gl_FragColor = c;

@@ -114,9 +114,9 @@ Criterio de salida: sustituye a la cámara de Pixel para fotografía con trípod
 
 Estado (30 de noviembre de 2026): escrita en `main`, pendiente de probar.
 
-Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el preview pide un RAW de cada seis frames (unos 5 por segundo) y se analiza una muestra de bloques 2x2 del patrón Bayer.
+Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el preview pide un RAW de cada diez frames (3 por segundo) y se analiza una muestra de bloques 2x2 del patrón Bayer.
 
-- Histograma RGB del RAW debajo del visor, en EV (una línea por paso, saturación a la derecha), con el porcentaje de sombras pegadas al negro y, a la derecha, el margen hasta la saturación o el porcentaje quemado.
+- Histograma del RAW debajo del visor, en EV por debajo de la saturación (8 EV, una línea por paso, saturación a la derecha; verde relleno, rojo y azul en línea, suavizado), con el porcentaje en negro y, a la derecha, el margen hasta la saturación o el porcentaje quemado en rojo.
 
 - Aviso de quemado sobre el visor: las zonas saturadas en el RAW parpadean en rojo. Se puede apagar en Ajustes. Sustituye a las cebras: marca lo que se quema en el DNG, no en la imagen procesada.
 
@@ -124,7 +124,7 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 - Medición en vivo con exposición parcialmente manual: el parámetro automático se recalcula con la media del RAW frente a la que da el AE en automático, en lugar de quedarse fijado.
 
-- Focus peaking por shader en el visor (bordes nítidos en rojo): no, solo con foco manual o siempre.
+- Focus peaking por shader en el visor (bordes nítidos en verde; el rojo queda para el quemado): no, solo con foco manual o siempre.
 
 - La curva de tono lineal en el preview se descarta: el análisis ya se hace sobre el RAW y el visor seguiría viéndose bien.
 

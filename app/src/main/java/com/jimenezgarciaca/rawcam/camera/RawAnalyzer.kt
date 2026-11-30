@@ -34,8 +34,9 @@ class RawStats(
 class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private val height: Int) {
 
     companion object {
-        const val BINS = 60
-        const val EV_SPAN = 10f
+        const val BINS = 48
+        /** EV que abarca el histograma: por debajo, en un RAW de 10 bits solo hay ruido. */
+        const val EV_SPAN = 8f
         const val MASK_W = 96
         const val MASK_H = 72
         private const val GRID_W = 192
