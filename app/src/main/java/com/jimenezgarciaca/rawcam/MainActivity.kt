@@ -105,7 +105,12 @@ private fun DiagnosticsScreen() {
 
     val targets: List<CameraTarget> = remember { runCatching { listTargets(manager) }.getOrDefault(emptyList()) }
     val header = remember { deviceHeader(context) }
-    val staticSections = remember {
+    // Algunas claves (matrices de color, distancias de enfoque, distorsión)
+    // vuelven nulas si se leen sin permiso de cámara: se releen al concederlo.
+    val staticSections = remember(hasPermission) {
+        if (!hasPermission) return@remember listOf(
+            Section("Aviso", listOf("Sin permiso de cámara: faltan matrices de color, distancias de enfoque y otros datos protegidos")),
+        )
         targets.map { t ->
             runCatching { describeCamera(manager, t) }
                 .getOrElse { Section(t.label, listOf("Error al leer características: ${it.message}")) }

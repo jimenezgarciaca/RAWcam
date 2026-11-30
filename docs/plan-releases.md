@@ -36,6 +36,36 @@ Una pantalla que lee las características de la cámara, ejecuta pruebas y expor
 
 Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilado en ráfaga son viables.
 
+### Resultados (30 de noviembre de 2026, Pixel 8 con Android 17)
+
+- Cámaras: lógica trasera 0 con tres físicas. La 2 es la principal (6,9 mm), la 3 la gran angular (1,95 mm) y la 4 usa la misma óptica sobre la mitad del sensor, lo que apunta a un recorte central 2x a resolución nativa (pendiente de confirmar con un DNG). La frontal 1 tiene las físicas 5 y 6 y una exposición máxima de 1 s.
+
+- RAW de 10 bits (blanco 1023, negro 64) a 12,5 MP. No hay modo de 50 MP. Cada DNG sin comprimir ocupa 25 MB.
+
+- Exposición de 1/37958 s a 16 s en la principal, aplicada con exactitud en la prueba de 16 s. ISO de 21 a 10666, con ganancia analógica hasta 666.
+
+- Control por frame correcto: el horquillado aplica una exposición distinta en cada disparo.
+
+- Ráfaga RAW sostenida a 30 por segundo, con 82 ms de latencia hasta la primera imagen.
+
+- Preview, YUV de análisis y RAW a 30 fps a la vez, sin pérdida de frames.
+
+- Curva de tono `CONTRAST_CURVE` disponible, con 65 puntos.
+
+- Escritura de un DNG en unos 100 ms.
+
+- Error de la app: la lectura de características se hizo antes de conceder el permiso de cámara, así que las matrices de color y las distancias de enfoque salieron vacías. Corregido; hay que repetir la lectura.
+
+### Decisiones
+
+- Release 2: el indicador de quemado se calcula sobre el RAW, a frecuencia reducida. El asistente ETTR es viable.
+
+- Release 1: por encima de ISO 666 la ganancia es digital y no aporta nada al RAW frente a subir la exposición en darktable. La interfaz lo marca y el ETTR no propone valores por encima.
+
+- Release 4: el límite no es la captura sino la escritura (unos 10 DNG por segundo) y el espacio (25 MB por DNG). Las ráfagas largas se capturan al ritmo de escritura o hace falta comprimir el DNG.
+
+- Pendiente: comprobar en darktable el color y el viñeteo de los DNG con y sin mapa de sombreado, y confirmar qué es la cámara física 4.
+
 ## Release 1 — Captura manual básica (MVP)
 
 - Visor OpenGL a pantalla completa.
