@@ -1,0 +1,132 @@
+package com.jimenezgarciaca.rawcam.camera
+
+import android.hardware.camera2.CameraCharacteristics as CC
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraMetadata as CM
+import android.media.Image
+import java.nio.ByteOrder
+import kotlin.math.log2
+
+/** Estadísticas de un frame RAW del preview. */
+class RawStats(
+    /** Histograma por canal (0 = R, 1 = G, 2 = B), de sombras (izquierda) a saturación (derecha). */
+    val histogram: Array<IntArray>,
+    /** Fracción de bloques 2x2 con algún canal saturado. */
+    val clippedFraction: Float,
+    /** Fracción de muestras pegadas al nivel de negro. */
+    val shadowFraction: Float,
+    /** EV que faltan para que el 0,1 % más brillante llegue a saturar; nulo si ya satura. */
+    val headroomEv: Float?,
+    /** Media del canal verde respecto al rango útil (0-1), para medir la exposición. */
+    val meanFraction: Float,
+    /** Rejilla de zonas saturadas en coordenadas del sensor, por filas. */
+    val clipMask: BooleanArray,
+    val maskWidth: Int,
+    val maskHeight: Int,
+    val timestamp: Long,
+)
+
+/**
+ * Analiza frames RAW_SENSOR muestreando bloques 2x2 del patrón Bayer.
+ * Trabaja sobre los valores del sensor, sin corrección de sombreado: lo que
+ * marca como saturado es lo que está saturado en el DNG.
+ */
+class RawAnalyzer(chars: CameraCharacteristics, private val width: Int, private val height: Int) {
+
+    companion object {
+        const val BINS = 60
+        const val EV_SPAN = 10f
+        const val MASK_W = 96
+        const val MASK_H = 72
+        private const val GRID_W = 192
+        private const val GRID_H = 144
+        private const val CLIP_MARGIN = 2
+    }
+
+    private val white: Int = chars.get(CC.SENSOR_INFO_WHITE_LEVEL) ?: 1023
+
+    /** Nivel de negro de cada posición del bloque 2x2: índice = dx + 2·dy. */
+    private val black: IntArray = IntArray(4) { i ->
+        chars.get(CC.SENSOR_BLACK_LEVEL_PATTERN)?.getOffsetForIndex(i % 2, i / 2) ?: 64
+    }
+
+    /** Canal (0 R, 1 G, 2 B) de cada posición del bloque 2x2. */
+    private val channel: IntArray = when (chars.get(CC.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)) {
+        CM.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB -> intArrayOf(0, 1, 1, 2)
+        CM.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG -> intArrayOf(1, 0, 2, 1)
+        CM.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG -> intArrayOf(1, 2, 0, 1)
+        CM.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> intArrayOf(2, 1, 1, 0)
+        else -> intArrayOf(1, 1, 1, 1)
+    }
+
+    private val stepX = ((width / GRID_W) and 1.inv()).coerceAtLeast(2)
+    private val stepY = ((height / GRID_H) and 1.inv()).coerceAtLeast(2)
+    private val maxima = IntArray(GRID_W * GRID_H)
+
+    fun analyze(image: Image): RawStats {
+        val plane = image.planes[0]
+        val buffer = plane.buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val rowStride = plane.rowStride / 2
+        val histogram = Array(3) { IntArray(BINS) }
+        val mask = BooleanArray(MASK_W * MASK_H)
+        var clippedBlocks = 0
+        var shadowSamples = 0
+        var samples = 0
+        var greenSum = 0.0
+        var greenCount = 0
+        var blocks = 0
+
+        for (gy in 0 until GRID_H) {
+            val y = gy * stepY
+            if (y + 1 >= height) break
+            for (gx in 0 until GRID_W) {
+                val x = gx * stepX
+                if (x + 1 >= width) break
+                var blockMax = 0f
+                var blockClipped = false
+                for (i in 0 until 4) {
+                    val dx = i and 1
+                    val dy = i shr 1
+                    val v = buffer.get((y + dy) * rowStride + x + dx).toInt() and 0xFFFF
+                    val b = black[i]
+                    val range = (white - b).toFloat()
+                    val s = (v - b).toFloat()
+                    if (v >= white - CLIP_MARGIN) blockClipped = true
+                    val fraction = s / range
+                    if (fraction > blockMax) blockMax = fraction
+                    val c = channel[i]
+                    val ev = if (s <= 0.5f) EV_SPAN else log2(range / s)
+                    val bin = ((1f - ev / EV_SPAN) * BINS).toInt().coerceIn(0, BINS - 1)
+                    histogram[c][bin]++
+                    if (c == 1) {
+                        greenSum += fraction.coerceAtLeast(0f)
+                        greenCount++
+                    }
+                    if (s <= 2f) shadowSamples++
+                    samples++
+                }
+                if (blockClipped) {
+                    clippedBlocks++
+                    mask[(gy * MASK_H / GRID_H) * MASK_W + gx * MASK_W / GRID_W] = true
+                }
+                maxima[blocks++] = (blockMax.coerceIn(0f, 1f) * 65535).toInt()
+            }
+        }
+
+        val clippedFraction = if (blocks > 0) clippedBlocks.toFloat() / blocks else 0f
+        java.util.Arrays.sort(maxima, 0, blocks)
+        val p999 = if (blocks > 0) maxima[((blocks - 1) * 0.999).toInt()] / 65535f else 0f
+        val headroom = if (clippedFraction > 0.0005f || p999 <= 0f) null else log2(1f / p999)
+        return RawStats(
+            histogram = histogram,
+            clippedFraction = clippedFraction,
+            shadowFraction = if (samples > 0) shadowSamples.toFloat() / samples else 0f,
+            headroomEv = headroom,
+            meanFraction = if (greenCount > 0) (greenSum / greenCount).toFloat() else 0f,
+            clipMask = mask,
+            maskWidth = MASK_W,
+            maskHeight = MASK_H,
+            timestamp = image.timestamp,
+        )
+    }
+}

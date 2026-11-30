@@ -37,10 +37,28 @@ class PreviewView(
     // El giro del sensor y el espejo de la frontal no se aplican aquí: Camera2
     // los marca en cada buffer y ya vienen en la matriz de getTransformMatrix().
 
+    /** Activa el focus peaking: resalta en rojo los bordes nítidos. */
+    fun setPeaking(enabled: Boolean) {
+        renderer.peaking = enabled
+        requestRender()
+    }
+
+    /** Tamaño del buffer de la cámara, para que el peaking compare píxeles vecinos. */
+    fun setBufferSize(width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            renderer.texelX = 1f / width
+            renderer.texelY = 1f / height
+        }
+    }
+
     private class PreviewRenderer(
         private val view: GLSurfaceView,
         private val onSurfaceTexture: (SurfaceTexture) -> Unit,
     ) : GLSurfaceView.Renderer {
+
+        @Volatile var peaking = false
+        @Volatile var texelX = 1f / 1440
+        @Volatile var texelY = 1f / 1080
 
         private var program = 0
         private var textureId = 0
@@ -99,6 +117,8 @@ class PreviewView(
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uPeaking"), if (peaking) 1f else 0f)
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexel"), texelX, texelY)
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glDisableVertexAttribArray(aPosition)
@@ -155,8 +175,21 @@ class PreviewView(
             precision mediump float;
             varying vec2 vTexCoord;
             uniform samplerExternalOES uTexture;
+            uniform float uPeaking;
+            uniform vec2 uTexel;
+            float luma(vec2 p) {
+                return dot(texture2D(uTexture, p).rgb, vec3(0.299, 0.587, 0.114));
+            }
             void main() {
-                gl_FragColor = texture2D(uTexture, vTexCoord);
+                vec4 c = texture2D(uTexture, vTexCoord);
+                if (uPeaking > 0.5) {
+                    float gx = luma(vTexCoord + vec2(uTexel.x, 0.0)) - luma(vTexCoord - vec2(uTexel.x, 0.0));
+                    float gy = luma(vTexCoord + vec2(0.0, uTexel.y)) - luma(vTexCoord - vec2(0.0, uTexel.y));
+                    if (abs(gx) + abs(gy) > 0.22) {
+                        c = vec4(1.0, 0.15, 0.15, 1.0);
+                    }
+                }
+                gl_FragColor = c;
             }
         """
     }

@@ -112,19 +112,21 @@ Criterio de salida: sustituye a la cámara de Pixel para fotografía con trípod
 
 ## Release 2 — Asistencia a la exposición
 
-- Histograma RGB calculado a partir de un stream YUV de baja resolución, a 10–15 Hz y suavizado.
+Estado (30 de noviembre de 2026): escrita en `main`, pendiente de probar.
 
-- Curva de tono lineal en el preview, si la release 0 confirma que el Pixel la admite, para que el histograma se parezca al del RAW.
+Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el preview pide un RAW de cada seis frames (unos 5 por segundo) y se analiza una muestra de bloques 2x2 del patrón Bayer.
 
-- Indicador de quemado por canal (no solo de luminancia).
+- Histograma RGB del RAW debajo del visor, en EV (una línea por paso, saturación a la derecha), con el porcentaje de sombras pegadas al negro y, a la derecha, el margen hasta la saturación o el porcentaje quemado.
 
-- Cebras mediante un shader en el visor, con umbral configurable.
+- Aviso de quemado sobre el visor: las zonas saturadas en el RAW parpadean en rojo. Se puede apagar en Ajustes. Sustituye a las cebras: marca lo que se quema en el DNG, no en la imagen procesada.
 
-- Exposiciones largas: el preview usa un tiempo más corto con un ISO equivalente y avisa cuando la equivalencia deja de ser válida (ISO al máximo).
+- Botón ETTR: lleva el 0,1 % más brillante a 0,3 EV de la saturación. Con algún parámetro automático mueve la compensación; con todo manual, la velocidad. Si ya hay zonas quemadas, baja 1 EV.
 
-- Indicador de quemado basado en el RAW frente a `SENSOR_INFO_WHITE_LEVEL`, solo si la release 0 lo da por viable.
+- Medición en vivo con exposición parcialmente manual: el parámetro automático se recalcula con la media del RAW frente a la que da el AE en automático, en lugar de quedarse fijado.
 
-- Asistente ETTR: propone la exposición que deja las altas luces justo por debajo del quemado del RAW, con un margen configurable. Depende del punto anterior. Sin él, solo puede basarse en el preview y pierde gran parte de su sentido.
+- Focus peaking por shader en el visor (bordes nítidos en rojo): no, solo con foco manual o siempre.
+
+- La curva de tono lineal en el preview se descarta: el análisis ya se hace sobre el RAW y el visor seguiría viéndose bien.
 
 ## Release 3 — Series y flujo con darktable
 

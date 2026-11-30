@@ -90,6 +90,39 @@ class CameraController(private val context: Context) {
 
     private val pendingRaw = AtomicReference<CompletableDeferred<Image>?>(null)
 
+    /** Marca de tiempo del disparo en curso; -1 hasta que empieza la exposición. */
+    @Volatile
+    private var stillTimestamp = -1L
+
+    /** RAW recibido antes de saber la marca de tiempo del disparo (solo hilo de cámara). */
+    private var stillCandidate: Image? = null
+
+    /** Analizador de los RAW del preview; nulo con la cámara cerrada. */
+    @Volatile
+    private var analyzer: RawAnalyzer? = null
+
+    /** Se llama en el hilo de cámara con cada análisis (unas 5 veces por segundo). */
+    var onStats: ((RawStats) -> Unit)? = null
+
+    /** Exposición × ISO de los últimos frames del preview, por marca de tiempo (solo hilo de cámara). */
+    private val frameProducts = object : LinkedHashMap<Long, Double>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Double>?): Boolean = size > 32
+    }
+    private var lastFrameProduct: Double? = null
+
+    /**
+     * Media del verde (fracción del rango) que da el AE con compensación 0.
+     * Se calibra en automático y sirve para medir en vivo con exposición
+     * parcialmente manual.
+     */
+    @Volatile
+    private var targetMeanFraction = 0.12
+
+    /** Tamaño del buffer del visor, para el focus peaking. */
+    @Volatile
+    var previewSize: Size? = null
+        private set
+
     suspend fun open(lens: Lens, texture: SurfaceTexture, initial: ShotSettings) {
         close()
         this.lens = lens
@@ -104,14 +137,13 @@ class CameraController(private val context: Context) {
                 ?: throw IllegalStateException("esta cámara no ofrece RAW")
             val previewSize = choosePreviewSize(map.getOutputSizes(SurfaceTexture::class.java))
             texture.setDefaultBufferSize(previewSize.width, previewSize.height)
+            this.previewSize = previewSize
             val surface = Surface(texture)
             previewSurface = surface
 
-            val reader = ImageReader.newInstance(rawSize.width, rawSize.height, ImageFormat.RAW_SENSOR, 3)
-            reader.setOnImageAvailableListener({ r ->
-                val image = try { r.acquireNextImage() } catch (e: IllegalStateException) { null }
-                if (image != null && pendingRaw.getAndSet(null)?.complete(image) != true) image.close()
-            }, thread.handler)
+            analyzer = RawAnalyzer(lens.chars, rawSize.width, rawSize.height)
+            val reader = ImageReader.newInstance(rawSize.width, rawSize.height, ImageFormat.RAW_SENSOR, 4)
+            reader.setOnImageAvailableListener({ r -> onRawImage(r) }, thread.handler)
             rawReader = reader
 
             val dev = manager.open(lens.logicalId, thread.handler)
@@ -141,11 +173,99 @@ class CameraController(private val context: Context) {
         session = null
         try { device?.close() } catch (e: Exception) { Log.w(TAG, "cerrando cámara", e) }
         device = null
-        rawReader?.close()
+        analyzer = null
+        // El lector se cierra en el hilo de cámara, después de cualquier análisis en curso.
+        val reader = rawReader
         rawReader = null
+        thread.handler.post {
+            stillCandidate?.close()
+            stillCandidate = null
+            frameProducts.clear()
+            lastFrameProduct = null
+            reader?.close()
+        }
         previewSurface?.release()
         previewSurface = null
         pendingRaw.getAndSet(null)?.cancel()
+    }
+
+    /** Hilo de cámara: reparte cada RAW entre el disparo en curso y el análisis. */
+    private fun onRawImage(reader: ImageReader) {
+        val image = try { reader.acquireNextImage() } catch (e: IllegalStateException) { null } ?: return
+        val pending = pendingRaw.get()
+        if (pending != null) {
+            val ts = stillTimestamp
+            if (ts == image.timestamp) {
+                if (pendingRaw.compareAndSet(pending, null)) pending.complete(image) else image.close()
+                return
+            }
+            if (ts == -1L) {
+                // Aún no se sabe qué frame es el del disparo: se guarda por si lo es.
+                stillCandidate?.close()
+                stillCandidate = image
+                return
+            }
+        }
+        analyze(image)
+    }
+
+    /** Hilo de cámara: analiza un RAW del preview y ajusta la medición en vivo. */
+    private fun analyze(image: Image) {
+        val a = analyzer
+        val callback = onStats
+        if (a == null || callback == null) {
+            image.close()
+            return
+        }
+        val stats = try {
+            a.analyze(image)
+        } catch (e: Exception) {
+            Log.w(TAG, "análisis RAW", e)
+            null
+        } finally {
+            image.close()
+        }
+        if (stats == null) return
+        updateLiveMetering(stats)
+        callback(stats)
+    }
+
+    private fun updateLiveMetering(stats: RawStats) {
+        val s = settings
+        val l = lens ?: return
+        if (stats.meanFraction < 0.002f) return
+        val stepEv = l.chars.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
+        val comp = 2.0.pow(s.evSteps * stepEv)
+        if (s.exposureFullyAuto) {
+            // Lo que el AE considera bien expuesto, sin la compensación.
+            if (stats.clippedFraction < 0.02f) {
+                targetMeanFraction = 0.8 * targetMeanFraction + 0.2 * (stats.meanFraction / comp)
+            }
+            return
+        }
+        if (s.exposureFullyManual) return
+        val product = frameProducts[stats.timestamp] ?: lastFrameProduct ?: return
+        // Exposición × ISO "neutra" (sin compensación) que llevaría la media al objetivo.
+        val needed = product / comp * targetMeanFraction / stats.meanFraction
+        val current = metering.exposureNs.toDouble() * metering.iso
+        val diffEv = log2(needed / current)
+        if (kotlin.math.abs(diffEv) < 0.1) return
+        val before = resolveExposure(s, forPreview = true)
+        val damped = current * 2.0.pow(diffEv * 0.5)
+        metering = Metering((damped / 100).toLong().coerceAtLeast(1L), 100)
+        if (resolveExposure(s, forPreview = true) != before) startPreview()
+    }
+
+    /**
+     * EV que habría que sumar para exponer a la derecha: dejar el 0,1 % más
+     * brillante a [marginEv] de la saturación. Si ya hay zonas saturadas,
+     * propone bajar un paso. Nulo sin datos.
+     */
+    fun ettrDeltaEv(stats: RawStats?, marginEv: Double = 0.3): Double? {
+        val st = stats ?: return null
+        if (st.clippedFraction > 0.0005f) return -1.0
+        val headroom = st.headroomEv ?: return null
+        return headroom - marginEv
     }
 
     fun release() {
@@ -168,10 +288,23 @@ class CameraController(private val context: Context) {
         val ses = session ?: return
         val surface = previewSurface ?: return
         try {
-            val builder = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-            builder.addTarget(surface)
-            applySettings(builder, settings, forPreview = true)
-            ses.setRepeatingRequest(builder.build(), previewCallback, thread.handler)
+            val previewOnly = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+                applySettings(this, settings, forPreview = true)
+            }.build()
+            val reader = rawReader
+            if (reader == null) {
+                ses.setRepeatingRequest(previewOnly, previewCallback, thread.handler)
+                return
+            }
+            // Uno de cada seis frames lleva también el RAW para el análisis (unos 5 por segundo).
+            val withRaw = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+                addTarget(reader.surface)
+                applySettings(this, settings, forPreview = true)
+            }.build()
+            val burst = List(5) { previewOnly } + withRaw
+            ses.setRepeatingBurst(burst, previewCallback, thread.handler)
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo iniciar el preview", e)
         }
@@ -255,6 +388,11 @@ class CameraController(private val context: Context) {
             val res = resultFor(result)
             val exposure = res.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             val iso = res.get(CaptureResult.SENSOR_SENSITIVITY)
+            if (exposure != null && iso != null) {
+                val product = exposure.toDouble() * iso
+                lastFrameProduct = product
+                res.get(CaptureResult.SENSOR_TIMESTAMP)?.let { frameProducts[it] = product }
+            }
             if (settings.exposureFullyAuto && exposure != null && iso != null) {
                 metering = Metering(exposure, iso)
             }
@@ -379,6 +517,7 @@ class CameraController(private val context: Context) {
         val reader = rawReader ?: throw IllegalStateException("cámara cerrada")
 
         val imageDeferred = CompletableDeferred<Image>()
+        stillTimestamp = -1L
         pendingRaw.set(imageDeferred)
         val resultDeferred = CompletableDeferred<TotalCaptureResult>()
 
@@ -392,6 +531,16 @@ class CameraController(private val context: Context) {
         val timeoutMs = expectedExposureNs() / 1_000_000 + 15_000
         ses.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                stillTimestamp = timestamp
+                val candidate = stillCandidate
+                stillCandidate = null
+                if (candidate != null) {
+                    if (candidate.timestamp == timestamp && pendingRaw.compareAndSet(imageDeferred, null)) {
+                        imageDeferred.complete(candidate)
+                    } else {
+                        candidate.close()
+                    }
+                }
                 onExposureStarted()
             }
 
@@ -423,6 +572,11 @@ class CameraController(private val context: Context) {
         } finally {
             pendingRaw.compareAndSet(imageDeferred, null)
             image?.close()
+            thread.handler.post {
+                stillCandidate?.close()
+                stillCandidate = null
+                stillTimestamp = -1L
+            }
         }
     }
 }

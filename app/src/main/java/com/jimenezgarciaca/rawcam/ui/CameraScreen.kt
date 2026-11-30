@@ -2,6 +2,11 @@ package com.jimenezgarciaca.rawcam.ui
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.jimenezgarciaca.rawcam.camera.RawAnalyzer
+import com.jimenezgarciaca.rawcam.camera.RawStats
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 import com.jimenezgarciaca.rawcam.camera.evLabel
 import com.jimenezgarciaca.rawcam.camera.focusLabel
@@ -50,6 +58,7 @@ import com.jimenezgarciaca.rawcam.camera.isoValues
 import com.jimenezgarciaca.rawcam.camera.shutterLabel
 import com.jimenezgarciaca.rawcam.camera.shutterValues
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -66,6 +75,9 @@ class CameraActions(
     val onGrid: (Boolean) -> Unit,
     val onLevel: (Boolean) -> Unit,
     val onDiagnostics: () -> Unit,
+    val onEttr: () -> Unit,
+    val onPeaking: (PeakingMode) -> Unit,
+    val onClipping: (Boolean) -> Unit,
     val onRequestPermission: () -> Unit,
 )
 
@@ -84,8 +96,7 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Viewfinder(state, preview, actions)
-            // Hueco reservado para el histograma (release 2).
-            Spacer(Modifier.height(8.dp))
+            HistogramBar(state, actions)
             ValuesRow(state)
             Box(Modifier.fillMaxWidth().height(52.dp)) {
                 state.panel?.let { ScaleRow(it, state, actions) }
@@ -107,6 +118,11 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         if (state.showGrid) GridOverlay()
         if (state.showLevel && state.levelUsable) LevelOverlay(state.rollDegrees)
+        val stats = state.stats
+        val lens = state.lens
+        if (state.showClipping && stats != null && lens != null) {
+            ClipOverlay(stats, lens.sensorOrientation, lens.isFront)
+        }
         state.focusPoint?.let { (u, v) -> FocusBox(u, v, state.readout?.afState, state.focusLocked) }
         if (state.flash) Box(Modifier.fillMaxSize().background(Color(0x99000000)))
         // Capa transparente encima del visor para recibir los toques.
@@ -185,6 +201,123 @@ private fun LevelOverlay(rollDegrees: Float) {
         val dy = (sin(angle) * half).toFloat()
         val c = Offset(size.width / 2f, size.height / 2f)
         drawLine(color, Offset(c.x - dx, c.y - dy), Offset(c.x + dx, c.y + dy), 2.dp.toPx())
+    }
+}
+
+/**
+ * Zonas saturadas en el RAW, parpadeando sobre el visor. La rejilla está en
+ * coordenadas del sensor y se pasa al visor con el mismo giro que el enfoque.
+ */
+@Composable
+private fun ClipOverlay(stats: RawStats, sensorOrientation: Int, front: Boolean) {
+    if (stats.clippedFraction <= 0f) return
+    val transition = rememberInfiniteTransition(label = "quemado")
+    val alpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.7f,
+        animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
+        label = "alfa",
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val gw = stats.maskWidth
+        val gh = stats.maskHeight
+        val transposed = sensorOrientation == 90 || sensorOrientation == 270
+        val cellU = if (transposed) 1f / gh else 1f / gw
+        val cellV = if (transposed) 1f / gw else 1f / gh
+        val color = Color(0xFFFF1744).copy(alpha = alpha)
+        for (cy in 0 until gh) {
+            for (cx in 0 until gw) {
+                if (!stats.clipMask[cy * gw + cx]) continue
+                val sx = (cx + 0.5f) / gw
+                val sy = (cy + 0.5f) / gh
+                // Inverso de la conversión visor → sensor de CameraController.regionFor.
+                val (x, v) = when (sensorOrientation) {
+                    90 -> (1f - sy) to sx
+                    180 -> (1f - sx) to (1f - sy)
+                    270 -> sy to (1f - sx)
+                    else -> sx to sy
+                }
+                val u = if (front) 1f - x else x
+                drawRect(
+                    color,
+                    topLeft = Offset((u - cellU / 2) * size.width, (v - cellV / 2) * size.height),
+                    size = Size(cellU * size.width + 1f, cellV * size.height + 1f),
+                )
+            }
+        }
+    }
+}
+
+private fun percentText(fraction: Float): String {
+    val pct = fraction * 100f
+    val text = if (pct < 10f) String.format(Locale.ROOT, "%.1f", pct) else String.format(Locale.ROOT, "%.0f", pct)
+    return text.replace('.', ',') + " %"
+}
+
+/** Histograma del RAW (en EV, saturación a la derecha), sombras, quemado y ETTR. */
+@Composable
+private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
+    val stats = state.stats
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.width(50.dp)) {
+            Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 13.sp)
+            Text("sombras", color = Dim, fontSize = 10.sp)
+        }
+        Canvas(
+            Modifier
+                .weight(1f)
+                .fillMaxSize()
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFF121416)),
+        ) {
+            val st = stats ?: return@Canvas
+            val bins = st.histogram[0].size
+            // Una línea por EV.
+            for (ev in 1 until RawAnalyzer.EV_SPAN.toInt()) {
+                val x = size.width * (1f - ev / RawAnalyzer.EV_SPAN)
+                drawLine(Color(0x22FFFFFF), Offset(x, 0f), Offset(x, size.height), 1f)
+            }
+            var peak = 1f
+            for (ch in st.histogram) for (c in ch) if (c > peak) peak = c.toFloat()
+            val colors = listOf(Color(0xFFE57373), Color(0xFF81C784), Color(0xFF64B5F6))
+            for ((index, channel) in st.histogram.withIndex()) {
+                var previous: Offset? = null
+                for (b in 0 until bins) {
+                    val x = size.width * (b + 0.5f) / bins
+                    // Raíz cuadrada para que se vean también los tonos con pocos píxeles.
+                    val y = size.height * (1f - kotlin.math.sqrt(channel[b] / peak))
+                    val point = Offset(x, y)
+                    previous?.let { drawLine(colors[index], it, point, 1.5.dp.toPx()) }
+                    previous = point
+                }
+            }
+            if (st.clippedFraction > 0f) {
+                drawLine(Amber, Offset(size.width - 1.dp.toPx(), 0f), Offset(size.width - 1.dp.toPx(), size.height), 2.dp.toPx())
+            }
+        }
+        val clipped = stats != null && stats.clippedFraction > 0.0005f
+        val headroom = stats?.headroomEv
+        Column(Modifier.width(58.dp), horizontalAlignment = Alignment.End) {
+            Text(
+                when {
+                    stats == null -> "—"
+                    clipped -> percentText(stats.clippedFraction)
+                    headroom != null -> "+" + String.format(Locale.ROOT, "%.1f", headroom).replace('.', ',') + " EV"
+                    else -> "—"
+                },
+                color = if (clipped) Amber else Color.White,
+                fontSize = 13.sp,
+            )
+            Text(if (clipped) "quemado" else "margen", color = if (clipped) Amber else Dim, fontSize = 10.sp)
+        }
+        Pill("ETTR", selected = false, onClick = actions.onEttr)
     }
 }
 
@@ -560,6 +693,16 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Nivel", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Switch(checked = state.showLevel, onCheckedChange = actions.onLevel)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Focus peaking", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                for (m in PeakingMode.entries) {
+                    Pill(m.label, selected = state.peakingMode == m) { actions.onPeaking(m) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Aviso de quemado (RAW)", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Switch(checked = state.showClipping, onCheckedChange = actions.onClipping)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Diagnóstico de la cámara", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))

@@ -5,10 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.jimenezgarciaca.rawcam.camera.Lens
+import com.jimenezgarciaca.rawcam.camera.RawStats
 import com.jimenezgarciaca.rawcam.camera.Readout
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 
 enum class Panel { EV, SHUTTER, ISO, FOCUS }
+
+enum class PeakingMode(val label: String) { OFF("No"), MANUAL("Foco manual"), ALWAYS("Siempre") }
 
 class CameraUiState {
     var lenses by mutableStateOf<List<Lens>>(emptyList())
@@ -44,6 +47,11 @@ class CameraUiState {
     /** Destello breve del visor al disparar. */
     var flash by mutableStateOf(false)
 
+    /** Último análisis del RAW del preview. */
+    var stats by mutableStateOf<RawStats?>(null)
+    var peakingMode by mutableStateOf(PeakingMode.MANUAL)
+    var showClipping by mutableStateOf(true)
+
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
 
@@ -63,6 +71,9 @@ class Prefs(context: Context) {
         state.timerSeconds = sp.getInt("timer", 0)
         state.showGrid = sp.getBoolean("grid", true)
         state.showLevel = sp.getBoolean("level", true)
+        state.showClipping = sp.getBoolean("clipping", true)
+        state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
+            .getOrDefault(PeakingMode.MANUAL)
         val d = ShotSettings()
         state.settings = ShotSettings(
             shutterAuto = sp.getBoolean("shutterAuto", d.shutterAuto),
@@ -83,6 +94,8 @@ class Prefs(context: Context) {
             .putInt("timer", state.timerSeconds)
             .putBoolean("grid", state.showGrid)
             .putBoolean("level", state.showLevel)
+            .putBoolean("clipping", state.showClipping)
+            .putString("peaking", state.peakingMode.name)
             .putBoolean("shutterAuto", s.shutterAuto)
             .putLong("exposureNs", s.exposureNs)
             .putBoolean("isoAuto", s.isoAuto)

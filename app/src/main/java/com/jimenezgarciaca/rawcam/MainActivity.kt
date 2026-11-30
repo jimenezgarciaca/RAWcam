@@ -8,6 +8,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.MediaActionSound
 import android.os.Bundle
@@ -23,10 +24,13 @@ import androidx.compose.material3.darkColorScheme
 import com.jimenezgarciaca.rawcam.camera.CameraController
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 import com.jimenezgarciaca.rawcam.camera.discoverLenses
+import com.jimenezgarciaca.rawcam.camera.evLabel
 import com.jimenezgarciaca.rawcam.camera.shutterLabel
+import com.jimenezgarciaca.rawcam.camera.shutterValues
 import com.jimenezgarciaca.rawcam.ui.CameraActions
 import com.jimenezgarciaca.rawcam.ui.CameraScreen
 import com.jimenezgarciaca.rawcam.ui.CameraUiState
+import com.jimenezgarciaca.rawcam.ui.PeakingMode
 import com.jimenezgarciaca.rawcam.ui.Prefs
 import com.jimenezgarciaca.rawcam.ui.PreviewView
 import kotlinx.coroutines.CancellationException
@@ -79,6 +83,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onGrid = { v: Boolean -> state.showGrid = v; prefs.save(state) },
             onLevel = { v: Boolean -> state.showLevel = v; prefs.save(state) },
             onDiagnostics = { startActivity(Intent(this, DiagnosticsActivity::class.java)) },
+            onEttr = ::applyEttr,
+            onPeaking = { m: PeakingMode -> state.peakingMode = m; updatePeaking(); prefs.save(state) },
+            onClipping = { v: Boolean -> state.showClipping = v; prefs.save(state) },
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
         )
     }
@@ -92,6 +99,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         prefs = Prefs(this)
         prefs.load(state)
         controller = CameraController(applicationContext)
+        controller.onStats = { st -> runOnUiThread { state.stats = st } }
         controller.onReadout = { r ->
             runOnUiThread {
                 state.readout = r
@@ -173,11 +181,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!lens.isFront) state.lastBackLensId = lens.id
         state.focusPoint = null
         state.focusLocked = false
+        state.stats = null
         val previous = openJob
         openJob = scope.launch {
             previous?.cancelAndJoin()
             try {
                 controller.open(lens, t, state.settings)
+                controller.previewSize?.let { preview.setBufferSize(it.width, it.height) }
+                updatePeaking()
                 showDefaultFocusPoint()
                 updatePlanned()
             } catch (e: CancellationException) {
@@ -203,7 +214,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val focusModeChanged = s.focusAuto != state.settings.focusAuto
         state.settings = s
         controller.setSettings(s)
-        if (focusModeChanged) showDefaultFocusPoint()
+        if (focusModeChanged) {
+            showDefaultFocusPoint()
+            updatePeaking()
+        }
         updatePlanned()
         prefs.save(state)
     }
@@ -226,6 +240,45 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             state.lenses.firstOrNull { it.isFront }
         }
         if (target != null) changeLens(target.id)
+    }
+
+    private fun updatePeaking() {
+        val on = when (state.peakingMode) {
+            PeakingMode.OFF -> false
+            PeakingMode.MANUAL -> !state.settings.focusAuto
+            PeakingMode.ALWAYS -> true
+        }
+        preview.setPeaking(on)
+    }
+
+    /**
+     * Expone a la derecha según el último análisis del RAW: con algún
+     * parámetro automático, mueve la compensación; con todo manual, la
+     * velocidad.
+     */
+    private fun applyEttr() {
+        val lens = state.lens ?: return
+        val delta = controller.ettrDeltaEv(state.stats)
+        if (delta == null) {
+            state.message = "Sin datos del RAW todavía"
+            return
+        }
+        val s = state.settings
+        if (s.exposureFullyManual) {
+            val target = s.exposureNs * Math.pow(2.0, delta)
+            val values = shutterValues(lens.exposureRange)
+            val best = values.minByOrNull { kotlin.math.abs(Math.log(it / target)) } ?: return
+            changeSettings(s.copy(exposureNs = best))
+            state.message = "ETTR: velocidad " + shutterLabel(best)
+        } else {
+            val range = lens.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: return
+            val stepEv = lens.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
+            val unit = if (stepEv < 0.3) 2 else 1
+            val steps = Math.round(delta / stepEv / unit).toInt() * unit
+            val newSteps = (s.evSteps + steps).coerceIn(range.lower, range.upper)
+            changeSettings(s.copy(evSteps = newSteps))
+            state.message = "ETTR: compensación " + evLabel(newSteps, stepEv) + " EV"
+        }
     }
 
     private fun moveFocus(u: Float, v: Float, lock: Boolean) {
