@@ -72,7 +72,9 @@ Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilad
 
 - Compresión sin pérdida del DNG: va al backlog. `DngCreator` no la ofrece y habría que escribir el DNG con otra librería.
 
-- Pendiente: confirmar qué es la cámara física 4 comparando el GainMap y los coeficientes de distorsión de su DNG con los de la física 2. No dependen de la escena.
+- Cámara física 4: confirmado que es un recorte central 2x del sensor principal a resolución nativa (equivale a unos 49 mm, frente a 24 mm de la principal y 13 mm de la gran angular). La ganancia de su mapa en las esquinas (1,5) coincide con la de la principal a media distancia del centro (1,51), y sus coeficientes de distorsión son los de la principal escalados a un recorte de 1,9x. El selector de la release 1 ofrece 0,5x (física 3), 1x (física 2) y 2x (física 4).
+
+- Viñeteo de la cámara principal: ganancia de 3,1 a 3,4 en las esquinas (1,76 EV). Al corregirlo en darktable, el ruido de las esquinas se multiplica por esa ganancia. El ETTR y el indicador de quemado trabajan sobre el RAW sin corregir.
 
 ## Release 1 — Captura manual básica (MVP)
 
