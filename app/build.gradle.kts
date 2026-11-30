@@ -5,7 +5,12 @@ plugins {
 
 android {
     namespace = "com.jimenezgarciaca.rawcam"
-    compileSdk = 36
+    // Compose 1.13 (BOM 2026.11) exige compilar contra la API 37.1 o posterior.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.jimenezgarciaca.rawcam"
