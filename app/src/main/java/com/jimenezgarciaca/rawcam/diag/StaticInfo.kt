@@ -182,11 +182,6 @@ fun describeCamera(manager: CameraManager, target: CameraTarget): Section {
     c.get(CC.SENSOR_INFO_PHYSICAL_SIZE)?.let {
         lines += String.format(Locale.ROOT, "Tamaño físico del sensor: %.2f x %.2f mm", it.width, it.height)
     }
-    c.get(CC.SENSOR_NOISE_PROFILE)?.let { profile ->
-        lines += "Perfil de ruido (S, O por canal): " + profile.joinToString("; ") {
-            String.format(Locale.ROOT, "%.3g, %.3g", it.first, it.second)
-        }
-    }
     lines += "Matrices de color para DNG: " + listOf(
         "COLOR_TRANSFORM1" to (c.get(CC.SENSOR_COLOR_TRANSFORM1) != null),
         "FORWARD_MATRIX1" to (c.get(CC.SENSOR_FORWARD_MATRIX1) != null),
@@ -218,7 +213,6 @@ fun describeCamera(manager: CameraManager, target: CameraTarget): Section {
     c.get(CC.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES)?.let {
         lines += "Mapa de sombreado de lente disponible: ${if (CM.STATISTICS_LENS_SHADING_MAP_MODE_ON in it) "sí" else "no"}"
     }
-    c.get(CC.LENS_INFO_SHADING_MAP_SIZE)?.let { lines += "Tamaño del mapa de sombreado: ${it.width}x${it.height}" }
 
     // Pipeline
     c.get(CC.REQUEST_PIPELINE_MAX_DEPTH)?.let { lines += "Profundidad máxima del pipeline: $it" }
