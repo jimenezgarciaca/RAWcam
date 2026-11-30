@@ -16,4 +16,4 @@ El informe se puede compartir o guardar en `Descargas/RAWcam` como Markdown.
 
 ## Compilación
 
-GitHub Actions compila el APK de depuración en cada push a `main` y lo deja como artefacto `rawcam-debug`. El APK se firma con `app/debug.keystore`, una clave de depuración versionada para que las nuevas versiones se instalen encima de las anteriores. No es una clave de publicación.
+GitHub Actions compila el APK de depuración en cada push a `main` y lo publica como `rawcam-diag.apk` en la release `diag` del repositorio (se sustituye en cada push). El APK se firma con `app/debug.keystore`, una clave de depuración versionada para que las nuevas versiones se instalen encima de las anteriores. No es una clave de publicación.
