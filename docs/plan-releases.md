@@ -64,9 +64,15 @@ Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilad
 
 - Release 4: el límite no es la captura sino la escritura (unos 10 DNG por segundo) y el espacio (25 MB por DNG). Las ráfagas largas se capturan al ritmo de escritura o hace falta comprimir el DNG.
 
-- Mapa de sombreado de lente: se captura siempre activado. En la prueba en darktable (pared blanca, exportación a JPEG), sin el mapa los bordes superior e inferior caen un 8-11 % y aparece una dominante azul en un lateral (B/G 1,03 frente a 1,00 en el centro). Con el mapa el perfil vertical queda dentro de un 2 % y el color es uniforme. La pared estaba iluminada de forma desigual en horizontal, así que esa dirección no sirve para medir.
+- Mapa de sombreado de lente: se captura siempre activado. Con él, `DngCreator` incluye en el DNG la corrección de viñeteo y color (OpcodeList2, un GainMap de 25x33 puntos por canal CFA, con ganancia de hasta 1,59 en las esquinas) y darktable la aplica. Sin él, el RAW conserva el viñeteo (unos -0,75 EV en las esquinas medidos en la prueba) y un sombreado de color de alrededor del 4 % en B/G.
 
-- Pendiente: repetir la lectura de características con el permiso concedido y confirmar qué es la cámara física 4.
+- Contenido del DNG (comprobado con la cámara física 4): matrices de color y de avance para iluminante A y D65, calibración, AsShotNeutral, perfil de ruido y corrección de distorsión (OpcodeList3, WarpRectilinear). Sin compresión: 25 MB, que un zip reduce a la mitad.
+
+- Orientación: `DngCreator` escribe el valor 9 (desconocida) si no se le indica. En la release 1 hay que fijarla según la posición del móvil.
+
+- Compresión sin pérdida del DNG: va al backlog. `DngCreator` no la ofrece y habría que escribir el DNG con otra librería.
+
+- Pendiente: confirmar qué es la cámara física 4 comparando el GainMap y los coeficientes de distorsión de su DNG con los de la física 2. No dependen de la escena.
 
 ## Release 1 — Captura manual básica (MVP)
 
