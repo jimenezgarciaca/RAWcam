@@ -9,13 +9,23 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +123,12 @@ class CameraActions(
     val onBracket: (count: Int, stepThirds: Int) -> Unit,
     val onAuthor: (String) -> Unit,
     val onSaveLocation: (Boolean) -> Unit,
+    val onOpenLast: () -> Unit,
+    val onOpenLastWith: () -> Unit,
+    val onMagnify: () -> Unit,
+    val onShutterHold: () -> Unit,
+    val onShutterRelease: (shoot: Boolean) -> Unit,
+    val onCropFrame: (String) -> Unit,
     val onRequestPermission: () -> Unit,
 )
 
@@ -149,7 +165,7 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                     CompactHistogram(state)
                     // Botones en una columna y, a su lado, la rueda a toda la altura libre.
                     Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
-                        PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight())
+                        PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight(), vertical = true)
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             state.panel?.let { ScaleRow(it, state, actions, vertical = true) }
                         }
@@ -165,14 +181,22 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 ) {
                     RoundButton("☰", "Ajustes") { state.showSettings = true }
                     ShutterButton(state, actions)
+                    // Con el móvil girado, debajo del disparador es "a su derecha".
+                    LastPhoto(state, actions)
                     FrontButton(state, actions)
                 }
             }
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
-                HistogramBar(state, actions)
-                ValuesRow(state)
+                HistogramBar(state, actions, withEttr = false)
+                // Misma lógica que en horizontal: los valores van sobre el visor y aquí quedan los botones.
+                PanelButtons(
+                    state,
+                    actions,
+                    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp, vertical = 2.dp),
+                    vertical = false,
+                )
                 Box(Modifier.fillMaxWidth().height(52.dp)) {
                     state.panel?.let { ScaleRow(it, state, actions) }
                 }
@@ -188,14 +212,17 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
 private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: CameraActions, modifier: Modifier) {
     Box(modifier) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+        val magnified = state.magnify > 1
+        if (state.cropFrame.isNotEmpty() && !magnified) CropFrameOverlay(state.cropFrame)
         if (state.showGrid) GridOverlay()
-        if (state.showLevel && state.levelUsable) LevelOverlay(state.rollDegrees)
+        if (state.showLevel && state.levelUsable && !magnified) LevelOverlay(state.rollDegrees)
         val stats = state.stats
         val lens = state.lens
-        if (state.showClipping && stats != null && lens != null) {
+        // Con la lupa, el aviso de quemado y el recuadro de enfoque no cuadrarían con la imagen ampliada.
+        if (state.showClipping && stats != null && lens != null && !magnified) {
             ClipOverlay(stats, lens.sensorOrientation, lens.isFront, state.displayRotation)
         }
-        state.focusPoint?.let { (nu, nv) ->
+        if (!magnified) state.focusPoint?.let { (nu, nv) ->
             val (u, v) = naturalToDisplay(nu, nv, state.displayRotation)
             FocusBox(u, v, state.readout?.afState, state.focusLocked)
         }
@@ -236,11 +263,26 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
         }
         // En horizontal, los valores van sobre el visor, arriba, y el panel
         // de la derecha queda solo con botones y rueda.
-        val landscape = state.displayRotation == 90 || state.displayRotation == 270
-        if (landscape && state.hasPermission) {
-            Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
-                ValuesOverlay(state)
+        // Valores sobre el visor, en una franja translúcida ancha y baja: tapa poco alto de imagen.
+        if (state.hasPermission) {
+            BoxWithConstraints(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 8.dp)) {
+                val w = minOf(maxWidth * 0.74f, 340.dp)
+                ValuesOverlay(state, Modifier.align(Alignment.TopCenter).width(w))
             }
+        }
+        if (magnified) {
+            Text(
+                "LUPA ×${state.magnify}" + if (state.magnifySensor) "" else " (visor)",
+                color = Color(0xFF4CAF50),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
         // Horquillado activo: se avisa arriba a la izquierda, para no llevarse sorpresas.
         if (state.bracketCount >= 3 && state.hasPermission) {
@@ -256,7 +298,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 8.dp, end = 8.dp, top = if (landscape) 64.dp else 8.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0x99000000))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -276,7 +318,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontSize = 13.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(start = 8.dp, end = 8.dp, top = if (landscape) 64.dp else 8.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xAA000000))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -320,44 +362,67 @@ private fun LevelOverlay(rollDegrees: Float) {
 @Composable
 private fun ClipOverlay(stats: RawStats, sensorOrientation: Int, front: Boolean, displayRotation: Int) {
     if (stats.clippedFraction <= 0f) return
+    // Las celdas se calculan una vez por análisis (3 por segundo), no en cada fotograma del parpadeo.
+    val cells = remember(stats, sensorOrientation, front, displayRotation) {
+        clipCells(stats, sensorOrientation, front, displayRotation)
+    }
     val transition = rememberInfiniteTransition(label = "quemado")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.7f,
         animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
         label = "alfa",
     )
-    Canvas(Modifier.fillMaxSize()) {
-        val gw = stats.maskWidth
-        val gh = stats.maskHeight
-        // La rejilla se transpone una vez por el giro del sensor y otra por el de la pantalla.
-        val transposed = (sensorOrientation == 90 || sensorOrientation == 270) !=
-            (displayRotation == 90 || displayRotation == 270)
-        val cellU = if (transposed) 1f / gh else 1f / gw
-        val cellV = if (transposed) 1f / gw else 1f / gh
-        val color = Color(0xFFFF1744).copy(alpha = alpha)
-        for (cy in 0 until gh) {
-            for (cx in 0 until gw) {
-                if (!stats.clipMask[cy * gw + cx]) continue
-                val sx = (cx + 0.5f) / gw
-                val sy = (cy + 0.5f) / gh
-                // Inverso de la conversión visor → sensor de CameraController.regionFor.
-                val (x, nv) = when (sensorOrientation) {
-                    90 -> (1f - sy) to sx
-                    180 -> (1f - sx) to (1f - sy)
-                    270 -> sy to (1f - sx)
-                    else -> sx to sy
-                }
-                val nu = if (front) 1f - x else x
-                val (u, v) = naturalToDisplay(nu, nv, displayRotation)
-                drawRect(
-                    color,
-                    topLeft = Offset((u - cellU / 2) * size.width, (v - cellV / 2) * size.height),
-                    size = Size(cellU * size.width + 1f, cellV * size.height + 1f),
-                )
-            }
+    // El parpadeo solo cambia la opacidad de la capa: no recompone ni vuelve a dibujar las celdas.
+    Canvas(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }) {
+        val color = Color(0xFFFF1744)
+        val w = cells.cellU * size.width + 1f
+        val h = cells.cellV * size.height + 1f
+        var i = 0
+        while (i < cells.centers.size) {
+            val u = cells.centers[i]
+            val v = cells.centers[i + 1]
+            drawRect(
+                color,
+                topLeft = Offset((u - cells.cellU / 2) * size.width, (v - cells.cellV / 2) * size.height),
+                size = Size(w, h),
+            )
+            i += 2
         }
     }
+}
+
+/** Centros (u, v alternos, en coordenadas del visor) de las celdas quemadas y su tamaño. */
+private class ClipCells(val centers: FloatArray, val cellU: Float, val cellV: Float)
+
+private fun clipCells(stats: RawStats, sensorOrientation: Int, front: Boolean, displayRotation: Int): ClipCells {
+    val gw = stats.maskWidth
+    val gh = stats.maskHeight
+    // La rejilla se transpone una vez por el giro del sensor y otra por el de la pantalla.
+    val transposed = (sensorOrientation == 90 || sensorOrientation == 270) !=
+        (displayRotation == 90 || displayRotation == 270)
+    val cellU = if (transposed) 1f / gh else 1f / gw
+    val cellV = if (transposed) 1f / gw else 1f / gh
+    val out = ArrayList<Float>()
+    for (cy in 0 until gh) {
+        for (cx in 0 until gw) {
+            if (!stats.clipMask[cy * gw + cx]) continue
+            val sx = (cx + 0.5f) / gw
+            val sy = (cy + 0.5f) / gh
+            // Inverso de la conversión visor → sensor de CameraController.regionFor.
+            val (x, nv) = when (sensorOrientation) {
+                90 -> (1f - sy) to sx
+                180 -> (1f - sx) to (1f - sy)
+                270 -> sy to (1f - sx)
+                else -> sx to sy
+            }
+            val nu = if (front) 1f - x else x
+            val (u, v) = naturalToDisplay(nu, nv, displayRotation)
+            out += u
+            out += v
+        }
+    }
+    return ClipCells(out.toFloatArray(), cellU, cellV)
 }
 
 private fun percentText(fraction: Float): String {
@@ -599,99 +664,99 @@ private fun CameraUiState.togglePanel(p: Panel) {
     panel = if (panel == p) null else p
 }
 
-/** Celda de valor con aspecto de botón: fondo, borde ámbar si está abierta. */
+/** Botones de parámetro, ETTR y AE-L: en columna (horizontal) o en fila (vertical). */
 @Composable
-private fun ValueCell(item: ValueItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0x33FFC107) else Faint)
-            .border(1.5.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            item.value,
-            color = item.valueColor,
-            fontSize = 17.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-        )
-        Text(item.label, color = item.labelColor, fontSize = 10.sp, letterSpacing = 0.6.sp, maxLines = 1)
+private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier: Modifier, vertical: Boolean) {
+    // Selectores (abren su rueda): rellenos. Acciones y bloqueos: solo contorno.
+    val selectors = valueItems(state).map { item ->
+        PanelSpec(item.button, state.panel == item.panel, ButtonKind.SELECTOR) { state.togglePanel(item.panel) }
     }
-}
-
-/** Fila de valores bajo el visor (vertical). */
-@Composable
-private fun ValuesRow(state: CameraUiState) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (item in valueItems(state)) {
-            ValueCell(item, state.panel == item.panel, Modifier.weight(1f)) { state.togglePanel(item.panel) }
+    val tools = listOf(
+        PanelSpec("ETTR", false, ButtonKind.ACTION, actions.onEttr),
+        PanelSpec("AE-L", state.settings.aeLocked, ButtonKind.LOCK, actions.onAeLock),
+    )
+    // Algo más de separación entre los dos grupos.
+    val gap = 6.dp
+    val groupGap = 14.dp
+    if (vertical) {
+        Column(modifier) {
+            for ((i, b) in (selectors + tools).withIndex()) {
+                if (i > 0) Spacer(Modifier.height(if (i == selectors.size) groupGap else gap))
+                PanelButton(b, Modifier.weight(1f).fillMaxWidth().heightIn(max = 56.dp))
+            }
+        }
+    } else {
+        Row(modifier) {
+            for ((i, b) in (selectors + tools).withIndex()) {
+                if (i > 0) Spacer(Modifier.width(if (i == selectors.size) groupGap else gap))
+                PanelButton(b, Modifier.weight(1f).fillMaxHeight())
+            }
         }
     }
 }
 
-/** Botones de parámetro en columna (horizontal), más ETTR y AE-L al final. */
-@Composable
-private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier: Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (item in valueItems(state)) {
-            val selected = state.panel == item.panel
-            PanelButton(item.button, selected, Modifier.weight(1f)) { state.togglePanel(item.panel) }
-        }
-        PanelButton("ETTR", false, Modifier.weight(1f), onClick = actions.onEttr)
-        PanelButton("AE-L", state.settings.aeLocked, Modifier.weight(1f), onClick = actions.onAeLock)
-    }
-}
+private enum class ButtonKind { SELECTOR, ACTION, LOCK }
 
+private class PanelSpec(val text: String, val active: Boolean, val kind: ButtonKind, val onClick: () -> Unit)
+
+/**
+ * Botón del panel. Selector: relleno gris; abierto, borde y texto ámbar.
+ * Acción (ETTR) y bloqueo (AE-L): solo contorno; el bloqueo activo, relleno ámbar.
+ */
 @Composable
-private fun PanelButton(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun PanelButton(b: PanelSpec, modifier: Modifier) {
+    val shape = RoundedCornerShape(12.dp)
+    val (bg, border, fg) = when {
+        b.kind == ButtonKind.SELECTOR && b.active -> Triple(Color(0x33FFC107), Amber, Amber)
+        b.kind == ButtonKind.SELECTOR -> Triple(Faint, Color.Transparent, Color.White)
+        b.kind == ButtonKind.LOCK && b.active -> Triple(Amber, Amber, Color.Black)
+        else -> Triple(Color.Transparent, Color(0x99FFFFFF), Color.White)
+    }
     Box(
         modifier
-            .fillMaxWidth()
-            .heightIn(max = 56.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0x33FFC107) else Faint)
-            .border(1.5.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .clip(shape)
+            .background(bg)
+            .border(1.5.dp, border, shape)
+            .clickable(onClick = b.onClick)
+            .semantics {
+                contentDescription = when (b.kind) {
+                    ButtonKind.SELECTOR -> "${b.text}: abrir su rueda"
+                    ButtonKind.ACTION -> "${b.text}: aplicar"
+                    ButtonKind.LOCK -> if (b.active) "${b.text}: activado, toca para soltar" else "${b.text}: bloquear"
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text,
-            color = if (selected) Amber else Color.White,
+            b.text,
+            color = fg,
             fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (b.active) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
         )
     }
 }
 
-/** Valores sobre el visor (horizontal): solo lectura; el ajuste se hace con los botones. */
+/** Valores sobre el visor: solo lectura; el ajuste se hace con los botones. */
 @Composable
-private fun ValuesOverlay(state: CameraUiState) {
+private fun ValuesOverlay(state: CameraUiState, modifier: Modifier) {
     Row(
-        Modifier
+        modifier
+            .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0x80000000))
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         for (item in valueItems(state)) {
             val selected = state.panel == item.panel
-            Column(
-                Modifier.padding(horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     item.value,
                     color = if (selected) Amber else item.valueColor,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                 )
@@ -1029,7 +1094,20 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions,
                     actions.onResetFocus()
                 }
             }
-            Frame(pill = pill) { m ->
+            val framePill: @Composable () -> Unit = {
+                if (vertical) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pill()
+                        if (!s.focusAuto) Pill(magnifyLabel(state.magnify), selected = state.magnify > 1, onClick = actions.onMagnify)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pill()
+                        if (!s.focusAuto) Pill(magnifyLabel(state.magnify), selected = state.magnify > 1, onClick = actions.onMagnify)
+                    }
+                }
+            }
+            Frame(pill = framePill) { m ->
                 if (minFocus <= 0f) {
                     Box(m, contentAlignment = Alignment.Center) {
                         Text("Foco fijo", color = Dim, fontSize = 13.sp)
@@ -1122,17 +1200,72 @@ private fun LensSelector(state: CameraUiState, actions: CameraActions, compact: 
     }
 }
 
+/**
+ * Disparador. Un toque dispara. Mantenerlo pulsado hace de medio recorrido:
+ * bloquea enfoque y exposición, y al soltar dispara (si el dedo sale del
+ * botón, se cancela sin disparar).
+ */
 @Composable
 private fun ShutterButton(state: CameraUiState, actions: CameraActions) {
     val busy = state.busy()
+    val enabled = !busy && state.hasPermission
+    val onShutter = rememberUpdatedState(actions.onShutter)
+    val onHold = rememberUpdatedState(actions.onShutterHold)
+    val onRelease = rememberUpdatedState(actions.onShutterRelease)
     Box(
         Modifier
             .size(76.dp)
             .clip(CircleShape)
             .background(if (busy) Color.Gray else Color.White)
-            .clickable(enabled = !busy && state.hasPermission, onClick = actions.onShutter)
-            .semantics { contentDescription = "Disparar" },
+            .border(if (state.halfPressed) 5.dp else 0.dp, if (state.halfPressed) Amber else Color.Transparent, CircleShape)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown()
+                    var up: PointerInputChange? = null
+                    val quick = withTimeoutOrNull(350L) {
+                        up = waitForUpOrCancellation()
+                        true
+                    }
+                    if (quick == true) {
+                        if (up != null) onShutter.value()
+                        return@awaitEachGesture
+                    }
+                    onHold.value()
+                    val released = waitForUpOrCancellation()
+                    onRelease.value(released != null)
+                }
+            }
+            .semantics { contentDescription = "Disparar (mantener: bloquea enfoque y exposición)" },
     )
+}
+
+/** Marco de recorte: oscurece lo que queda fuera de la proporción elegida. */
+@Composable
+private fun CropFrameOverlay(frame: String) {
+    val parts = frame.split(':').mapNotNull { it.toFloatOrNull() }
+    if (parts.size != 2 || parts[0] <= 0f || parts[1] <= 0f) return
+    val long = maxOf(parts[0], parts[1])
+    val short = minOf(parts[0], parts[1])
+    Canvas(Modifier.fillMaxSize()) {
+        val vw = size.width
+        val vh = size.height
+        // La proporción va en el sentido del visor: apaisada en horizontal, vertical en vertical.
+        val r = if (vw >= vh) long / short else short / long
+        val (fw, fh) = if (r < vw / vh) (vh * r) to vh else vw to (vw / r)
+        val left = (vw - fw) / 2f
+        val top = (vh - fh) / 2f
+        val shade = Color(0x8C000000)
+        if (left > 0f) {
+            drawRect(shade, Offset(0f, 0f), Size(left, vh))
+            drawRect(shade, Offset(left + fw, 0f), Size(vw - left - fw, vh))
+        }
+        if (top > 0f) {
+            drawRect(shade, Offset(0f, 0f), Size(vw, top))
+            drawRect(shade, Offset(0f, top + fh), Size(vw, vh - top - fh))
+        }
+        drawRect(Color(0xB3FFFFFF), Offset(left, top), Size(fw, fh), style = Stroke(1.dp.toPx()))
+    }
 }
 
 @Composable
@@ -1146,15 +1279,42 @@ private fun BottomRow(state: CameraUiState, actions: CameraActions) {
         Modifier
             .fillMaxWidth()
             .height(100.dp)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 22.dp),
     ) {
         Box(Modifier.align(Alignment.CenterStart)) { FrontButton(state, actions) }
-        // AE-L junto al disparador, donde cae el pulgar.
-        Box(Modifier.align(Alignment.Center).offset(x = (-92).dp)) {
-            Pill("AE-L", selected = state.settings.aeLocked, color = Color.White, onClick = actions.onAeLock)
-        }
         Box(Modifier.align(Alignment.Center)) { ShutterButton(state, actions) }
+        // La última foto, a la derecha del disparador.
+        Box(Modifier.align(Alignment.Center).offset(x = 88.dp)) { LastPhoto(state, actions) }
         Box(Modifier.align(Alignment.CenterEnd)) { RoundButton("☰", "Ajustes") { state.showSettings = true } }
+    }
+}
+
+/** Miniatura de la última foto; al tocarla se abre en la galería. Vacía hasta la primera foto. */
+@Composable
+private fun LastPhoto(state: CameraUiState, actions: CameraActions) {
+    val thumb = state.lastThumb
+    Box(
+        Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Faint)
+            .border(2.dp, if (thumb != null) Color.White else Color(0x55FFFFFF), RoundedCornerShape(12.dp))
+            // Toque: la galería de siempre. Mantener: elegir con qué app abrirla.
+            .combinedClickable(
+                enabled = state.lastUri != null,
+                onClick = actions.onOpenLast,
+                onLongClick = actions.onOpenLastWith,
+            )
+            .semantics { contentDescription = "Abrir la última foto en la galería; mantener para elegir la app" },
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
@@ -1219,6 +1379,8 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                     Pill(m.label, selected = s.meteringMode == m) { actions.onSettings(state.settings.copy(meteringMode = m)) }
                 }
             }
+            // Qué hace el modo elegido, en pequeño.
+            Text(s.meteringMode.help, color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
             ChoiceRow("ISO automático hasta") {
                 val options = listOf(0 to (analog?.toString() ?: "Analógico"), 1600 to "1600", 3200 to "3200", -1 to "Sin límite")
                 for ((v, label) in options) {
@@ -1273,6 +1435,11 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             }
 
             SectionTitle("Visor")
+            ChoiceRow("Marco de recorte") {
+                for (f in listOf("", "3:2", "1:1", "16:9")) {
+                    Pill(if (f.isEmpty()) "No" else f, selected = state.cropFrame == f) { actions.onCropFrame(f) }
+                }
+            }
             SwitchRow("Rejilla", state.showGrid, actions.onGrid)
             SwitchRow("Nivel", state.showLevel, actions.onLevel)
             SwitchRow("Aviso de quemado (RAW)", state.showClipping, actions.onClipping)
@@ -1292,3 +1459,5 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
         }
     }
 }
+
+private fun magnifyLabel(zoom: Int): String = if (zoom > 1) "Lupa ×$zoom" else "Lupa"

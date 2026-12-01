@@ -71,6 +71,23 @@ class CameraUiState {
     /** Guardar la ubicación en el DNG. */
     var saveLocation by mutableStateOf(false)
 
+    /** Lupa del visor: 1 (sin ampliar), 5 o 10, y su centro en coordenadas del visor tal como se ve. */
+    var magnify by mutableStateOf(1)
+    var magnifyCenter by mutableStateOf(0.5f to 0.5f)
+
+    /** La lupa recorta en el sensor (detalle real) o solo amplía la imagen del visor. */
+    var magnifySensor by mutableStateOf(false)
+
+    /** Marco de recorte sobre el visor: "" (ninguno), "3:2", "1:1" o "16:9". */
+    var cropFrame by mutableStateOf("")
+
+    /** Disparador mantenido: enfoque y exposición bloqueados hasta soltar. */
+    var halfPressed by mutableStateOf(false)
+
+    /** Miniatura y dirección de la última foto (en una serie, la toma base). */
+    var lastThumb by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    var lastUri by mutableStateOf<android.net.Uri?>(null)
+
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
 
@@ -96,6 +113,7 @@ class Prefs(context: Context) {
         state.bracketStepThirds = sp.getInt("bracketStepThirds", 3)
         state.author = sp.getString("author", "") ?: ""
         state.saveLocation = sp.getBoolean("saveLocation", false)
+        state.cropFrame = sp.getString("cropFrame", "") ?: ""
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
             .getOrDefault(PeakingMode.MANUAL)
         val d = ShotSettings()
@@ -128,6 +146,7 @@ class Prefs(context: Context) {
             .putInt("bracketStepThirds", state.bracketStepThirds)
             .putString("author", state.author)
             .putBoolean("saveLocation", state.saveLocation)
+            .putString("cropFrame", state.cropFrame)
             .putString("metering", s.meteringMode.name)
             .putInt("autoIsoMax", s.autoIsoMax)
             .putLong("minShutterNs", s.minShutterNs)

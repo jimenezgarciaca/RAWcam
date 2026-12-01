@@ -15,15 +15,28 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      # Pendiente: fijar las acciones por SHA de commit, como en MyLauncher.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: gradle/actions/setup-gradle@v6
+      # La distribución de Gradle que descarga el wrapper tiene que coincidir
+      # con la suma publicada por Gradle para esa versión.
+      - name: Comprobar la suma de la distribución de Gradle
+        run: |
+          props=gradle/wrapper/gradle-wrapper.properties
+          url=$(grep '^distributionUrl=' "$props" | cut -d= -f2- | sed 's#\\:#:#')
+          official=$(curl -fsSL "$url.sha256")
+          echo "Suma oficial de $url: $official"
+          pinned=$(grep '^distributionSha256Sum=' "$props" | cut -d= -f2- || true)
+          if [ "$pinned" != "$official" ]; then
+            echo "::error::distributionSha256Sum ($pinned) no coincide con la suma oficial ($official)"
+            exit 1
+          fi
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Compilar APK de depuración
         run: ./gradlew --no-daemon assembleDebug
@@ -38,14 +51,28 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: gradle/actions/setup-gradle@v6
+      # La distribución de Gradle que descarga el wrapper tiene que coincidir
+      # con la suma publicada por Gradle para esa versión.
+      - name: Comprobar la suma de la distribución de Gradle
+        run: |
+          props=gradle/wrapper/gradle-wrapper.properties
+          url=$(grep '^distributionUrl=' "$props" | cut -d= -f2- | sed 's#\\:#:#')
+          official=$(curl -fsSL "$url.sha256")
+          echo "Suma oficial de $url: $official"
+          pinned=$(grep '^distributionSha256Sum=' "$props" | cut -d= -f2- || true)
+          if [ "$pinned" != "$official" ]; then
+            echo "::error::distributionSha256Sum ($pinned) no coincide con la suma oficial ($official)"
+            exit 1
+          fi
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Preparar la clave de firma
         env:

@@ -32,8 +32,10 @@ class RawStats(
     val lumWidth: Int,
     val lumHeight: Int,
 ) {
-    /** Media del verde en un círculo de radio [radius] (fracción del ancho) alrededor de (sx, sy) del sensor. */
-    /** Media ponderada al centro (gaussiana): unas tres cuartas partes del peso en el tercio central. */
+    /**
+     * Media ponderada al centro: peso gaussiano (desviación de 0,2 del lado),
+     * que cae a la mitad a un cuarto del borde y casi a cero en las esquinas.
+     */
     fun centerWeightedMean(): Float? {
         var sum = 0.0
         var weights = 0.0
@@ -51,6 +53,7 @@ class RawStats(
         return if (weights > 0) (sum / weights).toFloat() else null
     }
 
+    /** Media del verde en un círculo de radio [radius] (fracción del ancho) alrededor de (sx, sy) del sensor. */
     fun meanAround(sx: Float, sy: Float, radius: Float): Float? {
         var sum = 0f
         var n = 0

@@ -96,10 +96,6 @@ class CameraController(private val context: Context) {
     @Volatile
     private var focusLocked = false
 
-    /** El punto lo ha elegido el usuario: solo entonces se mide la exposición ahí. */
-    @Volatile
-    private var focusChosen = false
-
     @Volatile
     var metering = Metering(16_666_666L, 100)
         private set
@@ -133,6 +129,13 @@ class CameraController(private val context: Context) {
     @Volatile
     private var ownAeReady = false
 
+    /** Ampliación del visor con recorte en el sensor (1 = sin ampliar) y su centro en el sensor. */
+    @Volatile
+    private var magnify = 1
+
+    @Volatile
+    private var magnifyCenter: Pair<Float, Float> = 0.5f to 0.5f
+
     /** Tamaño del buffer del visor, para el focus peaking. */
     @Volatile
     var previewSize: Size? = null
@@ -144,8 +147,8 @@ class CameraController(private val context: Context) {
         this.settings = initial
         this.focusPoint = 0.5f to 0.5f
         this.focusLocked = false
-        this.focusChosen = false
         this.ownAeReady = false
+        this.magnify = 1
         try {
             val map = lens.chars.get(CC.SCALER_STREAM_CONFIGURATION_MAP)
                 ?: throw IllegalStateException("la cámara no informa de tamaños de salida")
@@ -332,7 +335,6 @@ class CameraController(private val context: Context) {
         if (s.focusAuto && !settings.focusAuto) {
             focusPoint = 0.5f to 0.5f
             focusLocked = false
-            focusChosen = false
         }
         settings = s
         startPreview()
@@ -343,9 +345,10 @@ class CameraController(private val context: Context) {
         val ses = session ?: return
         val surface = previewSurface ?: return
         try {
-            val previewOnly = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            val previewOnly = previewBuilder(dev).apply {
                 addTarget(surface)
                 applySettings(this, settings, forPreview = true)
+                applyMagnify(this)
             }.build()
             val reader = rawReader
             if (reader == null) {
@@ -353,16 +356,77 @@ class CameraController(private val context: Context) {
                 return
             }
             // Uno de cada diez frames lleva también el RAW para el análisis (3 por segundo).
-            val withRaw = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            val withRaw = previewBuilder(dev).apply {
                 addTarget(surface)
                 addTarget(reader.surface)
                 applySettings(this, settings, forPreview = true)
+                applyMagnify(this)
             }.build()
             val burst = List(9) { previewOnly } + withRaw
             ses.setRepeatingBurst(burst, previewCallback, thread.handler)
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo iniciar el preview", e)
         }
+    }
+
+    /** Con la lupa en una cámara física, la petición tiene que poder llevar claves de esa cámara. */
+    private fun previewBuilder(dev: CameraDevice): CaptureRequest.Builder {
+        val physical = lens?.physicalId
+        return if (magnify > 1 && physical != null && cropKeyPerPhysical()) {
+            dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW, setOf(physical))
+        } else {
+            dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+        }
+    }
+
+    private fun cropKeyPerPhysical(): Boolean =
+        lens?.logicalChars?.availablePhysicalCameraRequestKeys?.contains(CaptureRequest.SCALER_CROP_REGION) == true
+
+    /** ¿Se puede ampliar el visor recortando en el sensor? Si no, la lupa amplía la imagen del visor. */
+    fun supportsSensorMagnify(): Boolean {
+        val l = lens ?: return false
+        return l.physicalId == null || cropKeyPerPhysical()
+    }
+
+    /** Recorte del sensor para la lupa: 4:3, centrado en el punto y dentro del área activa. */
+    private fun applyMagnify(b: CaptureRequest.Builder) {
+        val l = lens ?: return
+        if (magnify <= 1 || !supportsSensorMagnify()) return
+        val active = l.chars.get(CC.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+        val maxZoom = l.chars.get(CC.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f
+        val z = magnify.toFloat().coerceAtMost(maxZoom).coerceAtLeast(1f)
+        val w = (active.width() / z).toInt()
+        val h = (active.height() / z).toInt()
+        val (sx, sy) = magnifyCenter
+        val left = (active.left + sx * active.width() - w / 2f).toInt().coerceIn(active.left, active.right - w)
+        val top = (active.top + sy * active.height() - h / 2f).toInt().coerceIn(active.top, active.bottom - h)
+        // Coordenadas de la cámara física: su área activa, la misma con la que se calcula el recorte.
+        val rect = android.graphics.Rect(left - active.left, top - active.top, left - active.left + w, top - active.top + h)
+        val physical = l.physicalId
+        if (physical != null) {
+            b.setPhysicalCameraKey(CaptureRequest.SCALER_CROP_REGION, rect, physical)
+        } else {
+            b.set(CaptureRequest.SCALER_CROP_REGION, rect)
+        }
+    }
+
+    /**
+     * Lupa: amplía el visor [zoom] veces alrededor de (nu, nv), en coordenadas
+     * naturales del visor. Solo afecta al visor, nunca a la foto. Devuelve
+     * verdadero si se hace con recorte en el sensor (con detalle real).
+     */
+    fun setMagnify(zoom: Int, nu: Float, nv: Float): Boolean {
+        val l = lens ?: return false
+        magnify = zoom.coerceAtLeast(1)
+        val x = if (l.isFront) 1f - nu else nu
+        magnifyCenter = when (l.sensorOrientation) {
+            90 -> nv to 1f - x
+            180 -> 1f - x to 1f - nv
+            270 -> 1f - nv to x
+            else -> x to nv
+        }
+        startPreview()
+        return supportsSensorMagnify()
     }
 
     /** Envía un disparador de autoenfoque sobre el preview. */
@@ -417,7 +481,6 @@ class CameraController(private val context: Context) {
         if (!settings.focusAuto || !supportsFocusPoint()) return false
         focusPoint = u to v
         focusLocked = lock
-        focusChosen = true
         sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
         startPreview()
         if (lock) sendAfTrigger(CM.CONTROL_AF_TRIGGER_START)
@@ -428,7 +491,6 @@ class CameraController(private val context: Context) {
     fun resetFocus() {
         focusPoint = 0.5f to 0.5f
         focusLocked = false
-        focusChosen = false
         sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
         startPreview()
     }
@@ -680,6 +742,7 @@ class CameraController(private val context: Context) {
         val millis = SimpleDateFormat("SSS", Locale.ROOT).format(Date())
         val folder = if (shots.size > 1) "Serie_$stamp" else null
         val names = mutableListOf<String>()
+        val uris = mutableListOf<android.net.Uri>()
         try {
             if (requests.size == 1) {
                 ses.capture(requests[0], callback, thread.handler)
@@ -711,9 +774,10 @@ class CameraController(private val context: Context) {
                                 dng.setOrientation(exifOrientation(rotation))
                                 dng.setDescription("RAWcam ${l.focalMm?.let { "$it mm" } ?: l.label}")
                                 if (location != null) dng.setLocation(location)
-                                saveDngIn(context, folder, name, patch = { fd -> appendXmpToTiff(fd, xmp) }) { out ->
+                                val saved = saveDngIn(context, folder, name, patch = { fd -> appendXmpToTiff(fd, xmp) }) { out ->
                                     dng.writeImage(out, image)
                                 }
+                                uris += saved.uri
                             }
                         }
                         names += name
@@ -724,7 +788,7 @@ class CameraController(private val context: Context) {
                     }
                 }
             }
-            return CaptureOutcome(names, folder)
+            return CaptureOutcome(names, uris, folder)
         } finally {
             thread.handler.post {
                 // Lo que quede sin usar (por error o tiempo agotado) se libera.
@@ -779,7 +843,7 @@ data class Bracket(val count: Int, val stepEv: Double)
 data class Shot(val exposureNs: Long?, val iso: Int?, val evOffset: Double)
 
 /** Ficheros guardados y, en una serie, su carpeta. */
-data class CaptureOutcome(val files: List<String>, val folder: String?)
+data class CaptureOutcome(val files: List<String>, val uris: List<android.net.Uri>, val folder: String?)
 
 /** "0EV", "-1EV", "+0,7EV": para nombres de fichero y etiquetas. */
 fun evTag(ev: Double): String {

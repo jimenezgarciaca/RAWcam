@@ -31,7 +31,12 @@ private fun xmlEscape(s: String): String = buildString {
  */
 fun buildXmp(meta: PhotoMeta): ByteArray {
     val flat = meta.tags.flatMap { it.split('|') }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-    val author = meta.author?.trim()?.takeIf { it.isNotEmpty() }
+    // El autor lo escribe el usuario: sin caracteres de control (XML no los admite) y con un tope de longitud.
+    val author = meta.author
+        ?.filter { it == '\t' || it >= ' ' }
+        ?.trim()
+        ?.take(MAX_AUTHOR_LENGTH)
+        ?.takeIf { it.isNotEmpty() }
     val year = Calendar.getInstance().get(Calendar.YEAR)
     val sb = StringBuilder()
     sb.append("<?xpacket begin=\"﻿\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
@@ -64,6 +69,7 @@ fun buildXmp(meta: PhotoMeta): ByteArray {
     return sb.toString().toByteArray(Charsets.UTF_8)
 }
 
+private const val MAX_AUTHOR_LENGTH = 120
 private const val TAG_XMP = 700
 private const val TYPE_BYTE = 1
 

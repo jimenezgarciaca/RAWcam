@@ -2,6 +2,7 @@ package com.jimenezgarciaca.rawcam.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
@@ -53,6 +54,32 @@ class PreviewView(
         requestRender()
     }
 
+    /**
+     * Captura lo que muestra el visor (sin peaking), reducido a unos [maxSide]
+     * píxeles, para la miniatura de la última foto. [onReady] se llama en el
+     * hilo principal.
+     */
+    fun snapshot(maxSide: Int = 192, onReady: (Bitmap) -> Unit) {
+        renderer.snapshotSide = maxSide
+        renderer.snapshotRequest = onReady
+        requestRender()
+    }
+
+    /**
+     * Lupa sin recorte en el sensor: amplía la imagen del visor [zoom] veces
+     * alrededor de (u, v), en coordenadas 0-1 del visor tal como se ve.
+     */
+    fun setViewZoom(zoom: Float, u: Float, v: Float) {
+        // El centro se limita para que la zona ampliada no se salga de la imagen.
+        val margin = if (zoom > 1f) 0.5f / zoom else 0.5f
+        val cu = u.coerceIn(margin, 1f - margin)
+        val cv = v.coerceIn(margin, 1f - margin)
+        renderer.zoom = zoom
+        renderer.zoomCx = cu * 2f - 1f
+        renderer.zoomCy = 1f - cv * 2f
+        requestRender()
+    }
+
     /** Tamaño del buffer de la cámara, para que el peaking compare píxeles vecinos. */
     fun setBufferSize(width: Int, height: Int) {
         if (width > 0 && height > 0) {
@@ -70,8 +97,25 @@ class PreviewView(
         @Volatile var displayRotation = 0
         @Volatile var texelX = 1f / 1440
         @Volatile var texelY = 1f / 1080
+        @Volatile var zoom = 1f
+        @Volatile var zoomCx = 0f
+        @Volatile var zoomCy = 0f
+        @Volatile var snapshotRequest: ((Bitmap) -> Unit)? = null
+        @Volatile var snapshotSide = 192
+        private var viewWidth = 0
+        private var viewHeight = 0
 
         private var program = 0
+
+        // Posiciones de atributos y uniformes: se buscan una vez, no en cada fotograma.
+        private var aPosition = 0
+        private var aTexCoord = 0
+        private var uMvp = 0
+        private var uZoom = 0
+        private var uTexMatrix = 0
+        private var uTexture = 0
+        private var uPeaking = 0
+        private var uTexel = 0
         private var textureId = 0
         private var surfaceTexture: SurfaceTexture? = null
         private val texMatrix = FloatArray(16)
@@ -90,6 +134,14 @@ class PreviewView(
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
             program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            aPosition = GLES20.glGetAttribLocation(program, "aPosition")
+            aTexCoord = GLES20.glGetAttribLocation(program, "aTexCoord")
+            uMvp = GLES20.glGetUniformLocation(program, "uMvp")
+            uZoom = GLES20.glGetUniformLocation(program, "uZoom")
+            uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix")
+            uTexture = GLES20.glGetUniformLocation(program, "uTexture")
+            uPeaking = GLES20.glGetUniformLocation(program, "uPeaking")
+            uTexel = GLES20.glGetUniformLocation(program, "uTexel")
 
             val texture = SurfaceTexture(textureId)
             texture.setOnFrameAvailableListener { view.requestRender() }
@@ -99,6 +151,8 @@ class PreviewView(
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
             GLES20.glViewport(0, 0, width, height)
+            viewWidth = width
+            viewHeight = height
         }
 
         override fun onDrawFrame(gl: GL10?) {
@@ -110,6 +164,34 @@ class PreviewView(
             }
             texture.getTransformMatrix(texMatrix)
 
+            val request = snapshotRequest
+            if (request != null && viewWidth > 0 && viewHeight > 0) {
+                snapshotRequest = null
+                // La miniatura, sin los bordes del peaking.
+                draw(peak = false)
+                val bitmap = readSnapshot()
+                view.post { request(bitmap) }
+            }
+            draw(peaking)
+        }
+
+        private fun readSnapshot(): Bitmap {
+            val w = viewWidth
+            val h = viewHeight
+            val buffer = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+            val full = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            buffer.rewind()
+            full.copyPixelsFromBuffer(buffer)
+            // OpenGL lee de abajo arriba: se voltea y se reduce a la vez.
+            val scale = snapshotSide.toFloat() / maxOf(w, h)
+            val m = android.graphics.Matrix().apply { setScale(scale, -scale) }
+            val small = Bitmap.createBitmap(full, 0, 0, w, h, m, true)
+            full.recycle()
+            return small
+        }
+
+        private fun draw(peak: Boolean) {
             Matrix.setIdentityM(mvpMatrix, 0)
             if (displayRotation != 0) Matrix.rotateM(mvpMatrix, 0, displayRotation.toFloat(), 0f, 0f, 1f)
 
@@ -117,20 +199,19 @@ class PreviewView(
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glUseProgram(program)
 
-            val aPosition = GLES20.glGetAttribLocation(program, "aPosition")
-            val aTexCoord = GLES20.glGetAttribLocation(program, "aTexCoord")
             GLES20.glEnableVertexAttribArray(aPosition)
             GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 0, vertices)
             GLES20.glEnableVertexAttribArray(aTexCoord)
             GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 0, texCoords)
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMvp"), 1, false, mvpMatrix, 0)
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, texMatrix, 0)
+            GLES20.glUniformMatrix4fv(uMvp, 1, false, mvpMatrix, 0)
+            GLES20.glUniform3f(uZoom, zoomCx, zoomCy, zoom)
+            GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, texMatrix, 0)
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uPeaking"), if (peaking) 1f else 0f)
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexel"), texelX, texelY)
+            GLES20.glUniform1i(uTexture, 0)
+            GLES20.glUniform1f(uPeaking, if (peak) 1f else 0f)
+            GLES20.glUniform2f(uTexel, texelX, texelY)
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glDisableVertexAttribArray(aPosition)
@@ -175,9 +256,13 @@ class PreviewView(
             attribute vec4 aTexCoord;
             uniform mat4 uMvp;
             uniform mat4 uTexMatrix;
+            uniform vec3 uZoom;
             varying vec2 vTexCoord;
             void main() {
-                gl_Position = uMvp * aPosition;
+                vec4 p = uMvp * aPosition;
+                // Lupa: el punto (uZoom.x, uZoom.y) pasa al centro, ampliado uZoom.z veces.
+                p.xy = (p.xy - uZoom.xy) * uZoom.z;
+                gl_Position = p;
                 vTexCoord = (uTexMatrix * aTexCoord).xy;
             }
         """
