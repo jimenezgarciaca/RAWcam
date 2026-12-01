@@ -23,6 +23,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.jimenezgarciaca.rawcam.camera.CameraController
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 import com.jimenezgarciaca.rawcam.camera.discoverLenses
@@ -97,6 +100,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Sin barra de estado: más sitio para el visor. Se muestra deslizando desde el borde.
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.statusBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
 
         shutterSound.load(MediaActionSound.SHUTTER_CLICK)
         prefs = Prefs(this)

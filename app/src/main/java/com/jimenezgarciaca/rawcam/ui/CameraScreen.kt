@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -49,6 +53,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +71,9 @@ import com.jimenezgarciaca.rawcam.camera.RawStats
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 import com.jimenezgarciaca.rawcam.camera.evLabel
 import com.jimenezgarciaca.rawcam.camera.focusLabel
-import com.jimenezgarciaca.rawcam.camera.isoValues
+import com.jimenezgarciaca.rawcam.camera.isMajorIso
+import com.jimenezgarciaca.rawcam.camera.isMajorShutter
+import com.jimenezgarciaca.rawcam.camera.isoDialValues
 import com.jimenezgarciaca.rawcam.camera.shutterLabel
 import com.jimenezgarciaca.rawcam.camera.shutterValues
 import kotlinx.coroutines.delay
@@ -118,22 +130,12 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                         .fillMaxHeight()
                         .padding(horizontal = 4.dp),
                 ) {
-                    HistogramBar(state, actions, withEttr = false)
+                    CompactHistogram(state, actions)
                     ValuesRow(state, grid = true)
-                    Box(Modifier.fillMaxWidth().height(48.dp)) {
+                    Box(Modifier.fillMaxWidth().height(52.dp)) {
                         state.panel?.let { ScaleRow(it, state, actions) }
                     }
                     Spacer(Modifier.weight(1f))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LensSelector(state, actions)
-                        Pill("ETTR", selected = false, onClick = actions.onEttr)
-                    }
                 }
                 Column(
                     Modifier
@@ -149,7 +151,7 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 }
             }
         } else {
-            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
                 HistogramBar(state, actions)
                 ValuesRow(state)
@@ -214,6 +216,12 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 modifier = Modifier.align(Alignment.Center),
             )
         }
+        // Selector de objetivo dentro del visor, abajo en el centro.
+        if (state.hasPermission) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) {
+                LensSelector(state, actions, compact = true)
+            }
+        }
         val overlay = state.busyMessage ?: state.message
         if (overlay != null) {
             Text(
@@ -221,7 +229,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 color = Color.White,
                 fontSize = 13.sp,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.TopCenter)
                     .padding(8.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xAA000000))
@@ -338,59 +346,94 @@ private fun HistogramBar(state: CameraUiState, actions: CameraActions, withEttr:
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(Modifier.width(52.dp)) {
-            Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 13.sp, maxLines = 1)
-            Text("negros", color = Dim, fontSize = 10.sp, maxLines = 1)
-        }
-        Canvas(
-            Modifier
-                .weight(1f)
-                .fillMaxSize()
-                .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFF121416)),
-        ) {
-            val st = stats ?: return@Canvas
-            val bins = st.histogram.size
-            val span = RawAnalyzer.EV_SPAN.toInt()
-            // Una línea por EV; más marcadas cada 2 EV.
-            for (ev in 1 until span) {
-                val x = size.width * (1f - ev / RawAnalyzer.EV_SPAN)
-                val c = if (ev % 2 == 0) Color(0x44FFFFFF) else Color(0x1FFFFFFF)
-                drawLine(c, Offset(x, 0f), Offset(x, size.height), 1f)
-            }
-            val curve = smooth(st.histogram)
-            var peak = 1f
-            for (c in curve) if (c > peak) peak = c
-            fun y(count: Float) = size.height * (1f - kotlin.math.sqrt(count / peak))
-            fun x(bin: Int) = size.width * (bin + 0.5f) / bins
-            val fill = Path().apply {
-                moveTo(x(0), size.height)
-                for (b in 0 until bins) lineTo(x(b), y(curve[b]))
-                lineTo(x(bins - 1), size.height)
-                close()
-            }
-            drawPath(fill, Color(0xAADDDDDD))
-            if (st.clippedFraction > 0f) {
-                drawLine(Color(0xFFFF1744), Offset(size.width - 1.dp.toPx(), 0f), Offset(size.width - 1.dp.toPx(), size.height), 3.dp.toPx())
-            }
-        }
-        val clipped = stats != null && stats.clippedFraction > 0.0005f
-        val headroom = stats?.headroomEv
-        Column(Modifier.width(60.dp), horizontalAlignment = Alignment.End) {
-            Text(
-                when {
-                    stats == null -> "—"
-                    clipped -> percentText(stats.clippedFraction)
-                    headroom != null -> "+" + String.format(Locale.ROOT, "%.1f", headroom).replace('.', ',') + " EV"
-                    else -> "—"
-                },
-                color = if (clipped) Color(0xFFFF5252) else Color.White,
-                fontSize = 13.sp,
-                maxLines = 1,
-            )
-            Text(if (clipped) "quemado" else "margen", color = if (clipped) Color(0xFFFF5252) else Dim, fontSize = 10.sp, maxLines = 1)
-        }
+        Box(Modifier.width(52.dp)) { ShadowText(stats) }
+        HistogramCanvas(stats, Modifier.weight(1f).fillMaxHeight())
+        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterEnd) { ClipText(stats) }
         if (withEttr) Pill("ETTR", selected = false, onClick = actions.onEttr)
+    }
+}
+
+@Composable
+private fun HistogramCanvas(stats: RawStats?, modifier: Modifier) {
+    Canvas(
+        modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color(0xFF121416)),
+    ) {
+        val st = stats ?: return@Canvas
+        val bins = st.histogram.size
+        val span = RawAnalyzer.EV_SPAN.toInt()
+        // Una línea por EV; más marcadas cada 2 EV.
+        for (ev in 1 until span) {
+            val x = size.width * (1f - ev / RawAnalyzer.EV_SPAN)
+            val c = if (ev % 2 == 0) Color(0x44FFFFFF) else Color(0x1FFFFFFF)
+            drawLine(c, Offset(x, 0f), Offset(x, size.height), 1f)
+        }
+        val curve = smooth(st.histogram)
+        var peak = 1f
+        for (c in curve) if (c > peak) peak = c
+        fun y(count: Float) = size.height * (1f - kotlin.math.sqrt(count / peak))
+        fun x(bin: Int) = size.width * (bin + 0.5f) / bins
+        val fill = Path().apply {
+            moveTo(x(0), size.height)
+            for (b in 0 until bins) lineTo(x(b), y(curve[b]))
+            lineTo(x(bins - 1), size.height)
+            close()
+        }
+        drawPath(fill, Color(0xAADDDDDD))
+        if (st.clippedFraction > 0f) {
+            drawLine(Color(0xFFFF1744), Offset(size.width - 1.dp.toPx(), 0f), Offset(size.width - 1.dp.toPx(), size.height), 3.dp.toPx())
+        }
+    }
+}
+
+@Composable
+private fun ShadowText(stats: RawStats?) {
+    Column {
+        Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 13.sp, maxLines = 1)
+        Text("negros", color = Dim, fontSize = 10.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ClipText(stats: RawStats?) {
+    val clipped = stats != null && stats.clippedFraction > 0.0005f
+    val headroom = stats?.headroomEv
+    Column(horizontalAlignment = Alignment.End) {
+        Text(
+            when {
+                stats == null -> "—"
+                clipped -> percentText(stats.clippedFraction)
+                headroom != null -> "+" + String.format(Locale.ROOT, "%.1f", headroom).replace('.', ',') + " EV"
+                else -> "—"
+            },
+            color = if (clipped) Color(0xFFFF5252) else Color.White,
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
+        Text(if (clipped) "quemado" else "margen", color = if (clipped) Color(0xFFFF5252) else Dim, fontSize = 10.sp, maxLines = 1)
+    }
+}
+
+/** Histograma para horizontal: el gráfico a todo el ancho y, debajo, negros, ETTR y quemado. */
+@Composable
+private fun CompactHistogram(state: CameraUiState, actions: CameraActions) {
+    val stats = state.stats
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+    ) {
+        HistogramCanvas(stats, Modifier.fillMaxWidth().height(40.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            ShadowText(stats)
+            Pill("ETTR", selected = false, onClick = actions.onEttr)
+            ClipText(stats)
+        }
     }
 }
 
@@ -564,6 +607,8 @@ private fun Pill(text: String, selected: Boolean, color: Color = Color.White, on
         text,
         color = if (selected) Color.Black else color,
         fontSize = 13.sp,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) Color.White else Faint)
@@ -585,6 +630,111 @@ private fun ScaleValue(text: String, selected: Boolean, color: Color = Color.Whi
     )
 }
 
+/**
+ * Rueda de valores, como el dial de una cámara: se arrastra en horizontal y
+ * avanza un valor (tercio de paso) cada [stepDp], con un toque háptico. Solo
+ * los pasos completos llevan número. Si el parámetro está en automático, la
+ * rueda arranca en el valor que se está aplicando.
+ */
+@Composable
+private fun <T> Dial(
+    values: List<T>,
+    current: Int,
+    auto: Boolean,
+    label: (T) -> String,
+    isMajor: (T) -> Boolean,
+    onChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    colorFor: (T) -> Color = { Color.White },
+) {
+    if (values.isEmpty()) return
+    val haptic = LocalHapticFeedback.current
+    val textMeasurer = rememberTextMeasurer()
+    val stepPx = with(LocalDensity.current) { 14.dp.toPx() }
+    val onChangeState = rememberUpdatedState(onChange)
+    var index by remember(values) { mutableStateOf(current.coerceIn(0, values.lastIndex)) }
+    var dragging by remember { mutableStateOf(false) }
+    var offset by remember { mutableStateOf(0f) }
+    // Si el valor cambia desde fuera (AUTO, ETTR), la rueda lo sigue cuando no se está arrastrando.
+    LaunchedEffect(current, values) {
+        if (!dragging) index = current.coerceIn(0, values.lastIndex)
+    }
+    Canvas(
+        modifier
+            .fillMaxHeight()
+            .pointerInput(values) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true },
+                    onDragEnd = {
+                        dragging = false
+                        offset = 0f
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        offset = 0f
+                    },
+                ) { change, amount ->
+                    change.consume()
+                    offset += amount
+                    var moved = false
+                    while (offset <= -stepPx && index < values.lastIndex) {
+                        offset += stepPx
+                        index++
+                        moved = true
+                    }
+                    while (offset >= stepPx && index > 0) {
+                        offset -= stepPx
+                        index--
+                        moved = true
+                    }
+                    if ((index == 0 && offset > 0f) || (index == values.lastIndex && offset < 0f)) offset = 0f
+                    if (moved) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onChangeState.value(index)
+                    }
+                }
+            },
+    ) {
+        val cx = size.width / 2f
+        val stroke = 1.5.dp.toPx()
+        for (i in values.indices) {
+            val x = cx + (i - index) * stepPx + offset
+            if (x < -40f || x > size.width + 40f) continue
+            val value = values[i]
+            val major = isMajor(value)
+            val base = colorFor(value)
+            val fade = (1f - kotlin.math.abs(x - cx) / (size.width / 2f)).coerceIn(0.15f, 1f)
+            val tickColor = base.copy(alpha = fade * if (major) 0.9f else 0.5f)
+            val tick = if (major) size.height * 0.32f else size.height * 0.18f
+            drawLine(tickColor, Offset(x, size.height - tick), Offset(x, size.height), stroke)
+            if (major) {
+                val text = textMeasurer.measure(
+                    label(value),
+                    TextStyle(color = base.copy(alpha = fade), fontSize = 12.sp),
+                )
+                drawText(text, topLeft = Offset(x - text.size.width / 2f, 2.dp.toPx()))
+            }
+        }
+        val marker = if (auto) Dim else Amber
+        drawLine(marker, Offset(cx, size.height * 0.45f), Offset(cx, size.height), 2.5.dp.toPx())
+    }
+}
+
+/** Índice del valor más cercano (en escala logarítmica) a [target]. */
+private fun nearestIndex(values: List<Double>, target: Double?): Int {
+    if (target == null || target <= 0.0 || values.isEmpty()) return 0
+    var best = 0
+    var bestDistance = Double.MAX_VALUE
+    for ((i, v) in values.withIndex()) {
+        val d = kotlin.math.abs(kotlin.math.ln(v / target))
+        if (d < bestDistance) {
+            bestDistance = d
+            best = i
+        }
+    }
+    return best
+}
+
 @Composable
 private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions) {
     val lens = state.lens ?: return
@@ -595,43 +745,42 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
     when (panel) {
         Panel.SHUTTER -> {
             val values = shutterValues(lens.exposureRange)
-            val selected = values.indexOf(s.exposureNs)
+            val shown = if (s.shutterAuto) state.planned?.first ?: state.readout?.exposureNs else s.exposureNs
+            val current = nearestIndex(values.map { it.toDouble() }, shown?.toDouble())
             Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
                 Pill("AUTO", selected = s.shutterAuto, color = Amber) { actions.onSettings(s.copy(shutterAuto = true)) }
-                LazyRow(
-                    state = rememberLazyListState(initialFirstVisibleItemIndex = (selected - 2).coerceAtLeast(0)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items(values) { v ->
-                        ScaleValue(shutterLabel(v), selected = !s.shutterAuto && v == s.exposureNs) {
-                            actions.onSettings(s.copy(shutterAuto = false, exposureNs = v))
-                        }
-                    }
-                }
+                Spacer(Modifier.width(8.dp))
+                Dial(
+                    values = values,
+                    current = current,
+                    auto = s.shutterAuto,
+                    label = { shutterLabel(it).removeSuffix(" s").let { t -> if (t.contains('/')) t else "$t\"" } },
+                    isMajor = { isMajorShutter(it) },
+                    onChange = { i -> actions.onSettings(state.settings.copy(shutterAuto = false, exposureNs = values[i])) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
         Panel.ISO -> {
-            val values = isoValues(lens.isoRange)
             val maxAnalog = lens.maxAnalogIso
-            val selected = values.indexOf(s.iso)
+            val values = isoDialValues(lens.isoRange, maxAnalog)
+            val shown = if (s.isoAuto) state.planned?.second ?: state.readout?.iso else s.iso
+            val current = nearestIndex(values.map { it.toDouble() }, shown?.toDouble())
             Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
                 Pill("AUTO", selected = s.isoAuto, color = Amber) { actions.onSettings(s.copy(isoAuto = true)) }
-                LazyRow(
-                    state = rememberLazyListState(initialFirstVisibleItemIndex = (selected - 2).coerceAtLeast(0)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items(values) { v ->
-                        val digital = maxAnalog != null && v > maxAnalog
-                        ScaleValue(
-                            v.toString(),
-                            selected = !s.isoAuto && v == s.iso,
-                            color = if (digital) Amber else Color.White,
-                        ) {
-                            actions.onSettings(s.copy(isoAuto = false, iso = v))
-                        }
-                    }
-                }
+                Spacer(Modifier.width(8.dp))
+                Dial(
+                    values = values,
+                    current = current,
+                    auto = s.isoAuto,
+                    label = { it.toString() },
+                    isMajor = { isMajorIso(it, lens.isoRange, maxAnalog) },
+                    onChange = { i -> actions.onSettings(state.settings.copy(isoAuto = false, iso = values[i])) },
+                    modifier = Modifier.weight(1f),
+                    // Por encima del máximo analógico, en ámbar: es ganancia digital.
+                    colorFor = { if (maxAnalog != null && it > maxAnalog) Amber else Color.White },
+                )
             }
         }
 
@@ -645,18 +794,18 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
                     // Pasos de 1/3 EV cuando el paso nativo es 1/6.
                     val unit = if (stepEv < 0.3) 2 else 1
                     val values = (range.lower..range.upper).filter { it % unit == 0 }
-                    val selected = values.indexOf(s.evSteps)
-                    Pill("0", selected = false) { actions.onSettings(s.copy(evSteps = 0)) }
-                    LazyRow(
-                        state = rememberLazyListState(initialFirstVisibleItemIndex = (selected - 3).coerceAtLeast(0)),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        items(values) { v ->
-                            ScaleValue(evLabel(v, stepEv), selected = v == s.evSteps) {
-                                actions.onSettings(s.copy(evSteps = v))
-                            }
-                        }
-                    }
+                    val current = values.indexOf(s.evSteps).coerceAtLeast(0)
+                    Pill("0", selected = s.evSteps == 0) { actions.onSettings(s.copy(evSteps = 0)) }
+                    Spacer(Modifier.width(8.dp))
+                    Dial(
+                        values = values,
+                        current = current,
+                        auto = false,
+                        label = { evLabel(it, stepEv) },
+                        isMajor = { kotlin.math.abs(it * stepEv - Math.round(it * stepEv)) < 1e-6 },
+                        onChange = { i -> actions.onSettings(state.settings.copy(evSteps = values[i])) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -707,20 +856,21 @@ private fun RoundButton(text: String, description: String, onClick: () -> Unit) 
 private fun CameraUiState.busy(): Boolean = busyMessage != null || countdown > 0
 
 @Composable
-private fun LensSelector(state: CameraUiState, actions: CameraActions) {
+private fun LensSelector(state: CameraUiState, actions: CameraActions, compact: Boolean = false) {
     val backLenses = state.lenses.filter { !it.isFront }
+    if (backLenses.size < 2 || state.lens?.isFront == true) return
     val busy = state.busy()
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(Faint)
+            .background(if (compact) Color(0x66000000) else Faint)
             .padding(3.dp),
     ) {
         for (lens in backLenses) {
             val selected = lens.id == state.lensId
             Box(
                 Modifier
-                    .size(44.dp)
+                    .size(if (compact) 38.dp else 44.dp)
                     .clip(CircleShape)
                     .background(if (selected) Color.White else Color.Transparent)
                     .clickable(enabled = !busy) { actions.onLens(lens.id) },
@@ -763,15 +913,9 @@ private fun BottomRow(state: CameraUiState, actions: CameraActions) {
             .height(100.dp)
             .padding(horizontal = 14.dp),
     ) {
-        Box(Modifier.align(Alignment.CenterStart)) { LensSelector(state, actions) }
+        Box(Modifier.align(Alignment.CenterStart)) { FrontButton(state, actions) }
         Box(Modifier.align(Alignment.Center)) { ShutterButton(state, actions) }
-        Row(
-            Modifier.align(Alignment.CenterEnd),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FrontButton(state, actions)
-            RoundButton("☰", "Ajustes") { state.showSettings = true }
-        }
+        Box(Modifier.align(Alignment.CenterEnd)) { RoundButton("☰", "Ajustes") { state.showSettings = true } }
     }
 }
 

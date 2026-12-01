@@ -54,6 +54,25 @@ fun isoValues(range: Range<Int>?): List<Int> {
     return (listOf(range.lower) + inside).distinct()
 }
 
+private val SHUTTER_MAJOR_DENOMINATORS = setOf(8000, 4000, 2000, 1000, 500, 250, 125, 60, 30, 15, 8, 4, 2)
+private val SHUTTER_MAJOR_SECONDS = setOf(1.0, 2.0, 4.0, 8.0, 16.0)
+
+/** Pasos completos de velocidad, los que llevan número en la rueda. */
+fun isMajorShutter(ns: Long): Boolean {
+    val s = ns / 1e9
+    return if (s < 0.9) Math.round(1.0 / s).toInt() in SHUTTER_MAJOR_DENOMINATORS
+    else SHUTTER_MAJOR_SECONDS.any { kotlin.math.abs(it - s) < 0.05 }
+}
+
+/** ISO de la rueda: tercios de paso, más el mínimo y el máximo analógico del sensor. */
+fun isoDialValues(range: Range<Int>?, maxAnalog: Int?): List<Int> =
+    (isoValues(range) + listOfNotNull(maxAnalog)).filter { range == null || it in range.lower..range.upper }
+        .distinct().sorted()
+
+/** ISO con número en la rueda: el mínimo, pasos completos, el máximo analógico y pasos digitales. */
+fun isMajorIso(iso: Int, range: Range<Int>?, maxAnalog: Int?): Boolean =
+    iso == range?.lower || iso == maxAnalog || iso in setOf(50, 100, 200, 400, 1600, 3200, 6400)
+
 fun shutterLabel(ns: Long): String {
     val s = ns / 1e9
     return if (s >= 0.3) {
