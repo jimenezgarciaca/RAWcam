@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -131,9 +133,14 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                         .fillMaxHeight()
                         .padding(horizontal = 4.dp),
                 ) {
-                    CompactHistogram(state, actions)
-                    ValuesRow(state, grid = true)
-                    Spacer(Modifier.weight(1f))
+                    CompactHistogram(state)
+                    // Botones en una columna y, a su lado, la rueda a toda la altura libre.
+                    Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
+                        PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight())
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            state.panel?.let { ScaleRow(it, state, actions, vertical = true) }
+                        }
+                    }
                 }
                 Column(
                     Modifier
@@ -214,19 +221,12 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 modifier = Modifier.align(Alignment.Center),
             )
         }
-        // En horizontal, la rueda va en vertical sobre el borde derecho del
-        // visor, a toda la altura, y solo mientras se ajusta un valor.
+        // En horizontal, los valores van sobre el visor, arriba, y el panel
+        // de la derecha queda solo con botones y rueda.
         val landscape = state.displayRotation == 90 || state.displayRotation == 270
-        val panel = state.panel
-        if (landscape && panel != null && state.hasPermission) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(80.dp)
-                    .background(Color(0x99000000)),
-            ) {
-                ScaleRow(panel, state, actions, vertical = true)
+        if (landscape && state.hasPermission) {
+            Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
+                ValuesOverlay(state)
             }
         }
         // Selector de objetivo dentro del visor, abajo en el centro.
@@ -243,7 +243,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontSize = 13.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(8.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = if (landscape) 64.dp else 8.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xAA000000))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -428,9 +428,9 @@ private fun ClipText(stats: RawStats?) {
     }
 }
 
-/** Histograma para horizontal: el gráfico a todo el ancho y, debajo, negros, ETTR y quemado. */
+/** Histograma para horizontal: el gráfico a todo el ancho y, debajo, negros y quemado. */
 @Composable
-private fun CompactHistogram(state: CameraUiState, actions: CameraActions) {
+private fun CompactHistogram(state: CameraUiState) {
     val stats = state.stats
     Column(
         Modifier
@@ -438,7 +438,6 @@ private fun CompactHistogram(state: CameraUiState, actions: CameraActions) {
             .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
         HistogramCanvas(stats, Modifier.fillMaxWidth().height(40.dp))
-        // ETTR en su propia línea: entre los dos textos no cabía y cortaba "quemado".
         Row(
             Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -446,9 +445,6 @@ private fun CompactHistogram(state: CameraUiState, actions: CameraActions) {
         ) {
             ShadowText(stats)
             ClipText(stats)
-        }
-        Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-            Pill("ETTR", selected = false, onClick = actions.onEttr)
         }
     }
 }
@@ -493,42 +489,17 @@ private fun FocusBox(u: Float, v: Float, afState: Int?, locked: Boolean) {
     }
 }
 
-@Composable
-private fun ValueCell(
-    value: String,
-    label: String,
-    selected: Boolean,
-    valueColor: Color,
-    modifier: Modifier,
-    labelColor: Color = Dim,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier
-            .height(56.dp)
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            value,
-            color = valueColor,
-            fontSize = 17.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        )
-        Text(label, color = labelColor, fontSize = 10.sp, letterSpacing = 0.6.sp)
-        Spacer(Modifier.height(4.dp))
-        Box(
-            Modifier
-                .width(40.dp)
-                .height(3.dp)
-                .background(if (selected) Amber else Color.Transparent),
-        )
-    }
-}
+/** Lo que se muestra de cada parámetro: valor, etiqueta y colores. */
+private class ValueItem(
+    val panel: Panel,
+    val value: String,
+    val label: String,
+    val button: String,
+    val valueColor: Color,
+    val labelColor: Color,
+)
 
-@Composable
-private fun ValuesRow(state: CameraUiState, grid: Boolean = false) {
+private fun valueItems(state: CameraUiState): List<ValueItem> {
     val s = state.settings
     val lens = state.lens
     val stepEv = lens?.chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
@@ -543,76 +514,153 @@ private fun ValuesRow(state: CameraUiState, grid: Boolean = false) {
         state.focusLocked -> "FOCO · FIJO"
         else -> "FOCO · AUTO"
     }
-
     // Si el parámetro automático llega a su límite, la foto saldrá sobre o
     // subexpuesta respecto a lo medido: se avisa en su etiqueta.
     val deviation = state.plannedDeviationEv
     val deviationText = when {
-        deviation >= 0.3 -> "SOBREEXP. +" + String.format(java.util.Locale.ROOT, "%.1f", deviation).replace('.', ',')
-        deviation <= -0.3 -> "SUBEXP. " + String.format(java.util.Locale.ROOT, "%.1f", deviation).replace('.', ',')
+        deviation >= 0.3 -> "SOBREEXP. +" + String.format(Locale.ROOT, "%.1f", deviation).replace('.', ',')
+        deviation <= -0.3 -> "SUBEXP. " + String.format(Locale.ROOT, "%.1f", deviation).replace('.', ',')
         else -> null
     }
-
-    fun toggle(p: Panel) {
-        state.panel = if (state.panel == p) null else p
-    }
-
-    val ev: @Composable (Modifier) -> Unit = { m ->
-        ValueCell(
+    val shutterWarn = s.shutterAuto && deviationText != null
+    val isoWarn = s.isoAuto && deviationText != null
+    return listOf(
+        ValueItem(
+            Panel.EV,
             evLabel(s.evSteps, stepEv),
             "EV",
-            state.panel == Panel.EV,
+            "EV",
             if (s.exposureFullyManual) Dim else Color.White,
-            m,
-        ) { toggle(Panel.EV) }
-    }
-    val shutter: @Composable (Modifier) -> Unit = { m ->
-        ValueCell(
+            Dim,
+        ),
+        ValueItem(
+            Panel.SHUTTER,
             exposure?.let { shutterLabel(it) } ?: "—",
             if (s.shutterAuto) deviationText ?: "EXP. · AUTO" else "EXPOSICIÓN",
-            state.panel == Panel.SHUTTER,
-            if (s.shutterAuto && deviationText != null) Amber else Color.White,
-            m,
-            labelColor = if (s.shutterAuto && deviationText != null) Amber else Dim,
-        ) { toggle(Panel.SHUTTER) }
-    }
-    val isoCell: @Composable (Modifier) -> Unit = { m ->
-        ValueCell(
+            "EXP.",
+            if (shutterWarn) Amber else Color.White,
+            if (shutterWarn) Amber else Dim,
+        ),
+        ValueItem(
+            Panel.ISO,
             iso?.toString() ?: "—",
             if (s.isoAuto) deviationText ?: "ISO · AUTO" else "ISO",
-            state.panel == Panel.ISO,
-            if (digital || (s.isoAuto && deviationText != null)) Amber else Color.White,
-            m,
-            labelColor = if (s.isoAuto && deviationText != null) Amber else Dim,
-        ) { toggle(Panel.ISO) }
-    }
-    val focus: @Composable (Modifier) -> Unit = { m ->
-        ValueCell(
+            "ISO",
+            if (digital || isoWarn) Amber else Color.White,
+            if (isoWarn) Amber else Dim,
+        ),
+        ValueItem(
+            Panel.FOCUS,
             focusValue?.let { focusLabel(it) } ?: "—",
             focusTag,
-            state.panel == Panel.FOCUS,
+            "FOCO",
             Color.White,
-            m,
-        ) { toggle(Panel.FOCUS) }
-    }
+            Dim,
+        ),
+    )
+}
 
-    if (grid) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth()) {
-                ev(Modifier.weight(1f))
-                shutter(Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth()) {
-                isoCell(Modifier.weight(1f))
-                focus(Modifier.weight(1f))
-            }
+private fun CameraUiState.togglePanel(p: Panel) {
+    panel = if (panel == p) null else p
+}
+
+/** Celda de valor con aspecto de botón: fondo, borde ámbar si está abierta. */
+@Composable
+private fun ValueCell(item: ValueItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color(0x33FFC107) else Faint)
+            .border(1.5.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            item.value,
+            color = item.valueColor,
+            fontSize = 17.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+        Text(item.label, color = item.labelColor, fontSize = 10.sp, letterSpacing = 0.6.sp, maxLines = 1)
+    }
+}
+
+/** Fila de valores bajo el visor (vertical). */
+@Composable
+private fun ValuesRow(state: CameraUiState) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (item in valueItems(state)) {
+            ValueCell(item, state.panel == item.panel, Modifier.weight(1f)) { state.togglePanel(item.panel) }
         }
-    } else {
-        Row(Modifier.fillMaxWidth()) {
-            ev(Modifier.weight(1f))
-            shutter(Modifier.weight(1f))
-            isoCell(Modifier.weight(1f))
-            focus(Modifier.weight(1f))
+    }
+}
+
+/** Botones de parámetro en columna (horizontal), más ETTR al final. */
+@Composable
+private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (item in valueItems(state)) {
+            val selected = state.panel == item.panel
+            PanelButton(item.button, selected, Modifier.weight(1f)) { state.togglePanel(item.panel) }
+        }
+        PanelButton("ETTR", false, Modifier.weight(1f), onClick = actions.onEttr)
+    }
+}
+
+@Composable
+private fun PanelButton(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .heightIn(max = 56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color(0x33FFC107) else Faint)
+            .border(1.5.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = if (selected) Amber else Color.White,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/** Valores sobre el visor (horizontal): solo lectura; el ajuste se hace con los botones. */
+@Composable
+private fun ValuesOverlay(state: CameraUiState) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x80000000))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (item in valueItems(state)) {
+            val selected = state.panel == item.panel
+            Column(
+                Modifier.padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    item.value,
+                    color = if (selected) Amber else item.valueColor,
+                    fontSize = 16.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+                Text(item.label, color = item.labelColor, fontSize = 9.sp, letterSpacing = 0.5.sp, maxLines = 1)
+            }
         }
     }
 }
