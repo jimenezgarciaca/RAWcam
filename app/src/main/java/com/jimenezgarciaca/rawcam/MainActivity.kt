@@ -3,6 +3,7 @@ package com.jimenezgarciaca.rawcam
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.SurfaceTexture
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -14,6 +15,7 @@ import android.media.MediaActionSound
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.OrientationEventListener
+import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,6 +35,7 @@ import com.jimenezgarciaca.rawcam.ui.CameraUiState
 import com.jimenezgarciaca.rawcam.ui.PeakingMode
 import com.jimenezgarciaca.rawcam.ui.Prefs
 import com.jimenezgarciaca.rawcam.ui.PreviewView
+import com.jimenezgarciaca.rawcam.ui.displayToNatural
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,8 +129,25 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!state.hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateDisplayRotation()
+    }
+
+    private fun updateDisplayRotation() {
+        val degrees = when (display?.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        state.displayRotation = degrees
+        preview.setDisplayRotation(degrees)
+    }
+
     override fun onResume() {
         super.onResume()
+        updateDisplayRotation()
         resumed = true
         preview.onResume()
         orientationListener.enable()
@@ -281,14 +301,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    /** [u] y [v] llegan en coordenadas de la pantalla tal como se ve; la cámara trabaja en las naturales. */
     private fun moveFocus(u: Float, v: Float, lock: Boolean) {
         state.panel = null
         if (!state.settings.focusAuto) {
             state.message = "Enfoque manual: toca AUTO en el foco para elegir el punto"
             return
         }
-        if (controller.setFocusPoint(u, v, lock)) {
-            state.focusPoint = u to v
+        val (nu, nv) = displayToNatural(u, v, state.displayRotation)
+        if (controller.setFocusPoint(nu, nv, lock)) {
+            state.focusPoint = nu to nv
             state.focusLocked = lock
         } else {
             state.message = "Esta cámara no permite elegir el punto de enfoque"
@@ -356,7 +378,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val usable = hypot(x, y) > 3.0
         if (usable != state.levelUsable) state.levelUsable = usable
         if (!usable) return
-        val roll = Math.toDegrees(atan2(x, y)).toFloat()
+        // Giro respecto a la pantalla tal como se ve, en -180..180.
+        var roll = Math.toDegrees(atan2(x, y)).toFloat() - state.displayRotation
+        while (roll > 180f) roll -= 360f
+        while (roll < -180f) roll += 360f
         if (abs(roll - state.rollDegrees) > 0.2f) state.rollDegrees = roll
     }
 

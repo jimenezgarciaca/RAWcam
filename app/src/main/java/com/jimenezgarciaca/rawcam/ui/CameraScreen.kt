@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +39,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,37 +100,85 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
             state.message = null
         }
     }
+    val landscape = state.displayRotation == 90 || state.displayRotation == 270
+    // El visor se mueve entre las dos disposiciones sin recrearse: si se
+    // recreara, el GLSurfaceView se soltaría de la ventana y la cámara se
+    // cerraría y volvería a abrir en cada giro.
+    val viewfinder = remember {
+        movableContentOf<Modifier> { m -> Viewfinder(state, preview, actions, m) }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            Viewfinder(state, preview, actions)
-            HistogramBar(state, actions)
-            ValuesRow(state)
-            Box(Modifier.fillMaxWidth().height(52.dp)) {
-                state.panel?.let { ScaleRow(it, state, actions) }
+        if (landscape) {
+            // Horizontal: visor a la izquierda, controles en medio, disparador en el borde.
+            Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                viewfinder(Modifier.fillMaxHeight().aspectRatio(4f / 3f))
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(horizontal = 4.dp),
+                ) {
+                    HistogramBar(state, actions, withEttr = false)
+                    ValuesRow(state, grid = true)
+                    Box(Modifier.fillMaxWidth().height(48.dp)) {
+                        state.panel?.let { ScaleRow(it, state, actions) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LensSelector(state, actions)
+                        Pill("ETTR", selected = false, onClick = actions.onEttr)
+                    }
+                }
+                Column(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(88.dp)
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    RoundButton("☰", "Ajustes") { state.showSettings = true }
+                    ShutterButton(state, actions)
+                    FrontButton(state, actions)
+                }
             }
-            Spacer(Modifier.weight(1f))
-            BottomRow(state, actions)
+        } else {
+            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+                viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
+                HistogramBar(state, actions)
+                ValuesRow(state)
+                Box(Modifier.fillMaxWidth().height(52.dp)) {
+                    state.panel?.let { ScaleRow(it, state, actions) }
+                }
+                Spacer(Modifier.weight(1f))
+                BottomRow(state, actions)
+            }
         }
         if (state.showSettings) SettingsSheet(state, actions)
     }
 }
 
 @Composable
-private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: CameraActions) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(3f / 4f),
-    ) {
+private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: CameraActions, modifier: Modifier) {
+    Box(modifier) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         if (state.showGrid) GridOverlay()
         if (state.showLevel && state.levelUsable) LevelOverlay(state.rollDegrees)
         val stats = state.stats
         val lens = state.lens
         if (state.showClipping && stats != null && lens != null) {
-            ClipOverlay(stats, lens.sensorOrientation, lens.isFront)
+            ClipOverlay(stats, lens.sensorOrientation, lens.isFront, state.displayRotation)
         }
-        state.focusPoint?.let { (u, v) -> FocusBox(u, v, state.readout?.afState, state.focusLocked) }
+        state.focusPoint?.let { (nu, nv) ->
+            val (u, v) = naturalToDisplay(nu, nv, state.displayRotation)
+            FocusBox(u, v, state.readout?.afState, state.focusLocked)
+        }
         if (state.flash) Box(Modifier.fillMaxSize().background(Color(0x99000000)))
         // Capa transparente encima del visor para recibir los toques.
         Box(
@@ -210,7 +264,7 @@ private fun LevelOverlay(rollDegrees: Float) {
  * coordenadas del sensor y se pasa al visor con el mismo giro que el enfoque.
  */
 @Composable
-private fun ClipOverlay(stats: RawStats, sensorOrientation: Int, front: Boolean) {
+private fun ClipOverlay(stats: RawStats, sensorOrientation: Int, front: Boolean, displayRotation: Int) {
     if (stats.clippedFraction <= 0f) return
     val transition = rememberInfiniteTransition(label = "quemado")
     val alpha by transition.animateFloat(
@@ -222,7 +276,9 @@ private fun ClipOverlay(stats: RawStats, sensorOrientation: Int, front: Boolean)
     Canvas(Modifier.fillMaxSize()) {
         val gw = stats.maskWidth
         val gh = stats.maskHeight
-        val transposed = sensorOrientation == 90 || sensorOrientation == 270
+        // La rejilla se transpone una vez por el giro del sensor y otra por el de la pantalla.
+        val transposed = (sensorOrientation == 90 || sensorOrientation == 270) !=
+            (displayRotation == 90 || displayRotation == 270)
         val cellU = if (transposed) 1f / gh else 1f / gw
         val cellV = if (transposed) 1f / gw else 1f / gh
         val color = Color(0xFFFF1744).copy(alpha = alpha)
@@ -232,13 +288,14 @@ private fun ClipOverlay(stats: RawStats, sensorOrientation: Int, front: Boolean)
                 val sx = (cx + 0.5f) / gw
                 val sy = (cy + 0.5f) / gh
                 // Inverso de la conversión visor → sensor de CameraController.regionFor.
-                val (x, v) = when (sensorOrientation) {
+                val (x, nv) = when (sensorOrientation) {
                     90 -> (1f - sy) to sx
                     180 -> (1f - sx) to (1f - sy)
                     270 -> sy to (1f - sx)
                     else -> sx to sy
                 }
-                val u = if (front) 1f - x else x
+                val nu = if (front) 1f - x else x
+                val (u, v) = naturalToDisplay(nu, nv, displayRotation)
                 drawRect(
                     color,
                     topLeft = Offset((u - cellU / 2) * size.width, (v - cellV / 2) * size.height),
@@ -271,7 +328,7 @@ private fun smooth(values: IntArray): FloatArray = FloatArray(values.size) { i -
  * porcentaje quemado. Botón ETTR.
  */
 @Composable
-private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
+private fun HistogramBar(state: CameraUiState, actions: CameraActions, withEttr: Boolean = true) {
     val stats = state.stats
     Row(
         Modifier
@@ -333,7 +390,7 @@ private fun HistogramBar(state: CameraUiState, actions: CameraActions) {
             )
             Text(if (clipped) "quemado" else "margen", color = if (clipped) Color(0xFFFF5252) else Dim, fontSize = 10.sp, maxLines = 1)
         }
-        Pill("ETTR", selected = false, onClick = actions.onEttr)
+        if (withEttr) Pill("ETTR", selected = false, onClick = actions.onEttr)
     }
 }
 
@@ -412,7 +469,7 @@ private fun ValueCell(
 }
 
 @Composable
-private fun ValuesRow(state: CameraUiState) {
+private fun ValuesRow(state: CameraUiState, grid: Boolean = false) {
     val s = state.settings
     val lens = state.lens
     val stepEv = lens?.chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
@@ -441,37 +498,63 @@ private fun ValuesRow(state: CameraUiState) {
         state.panel = if (state.panel == p) null else p
     }
 
-    Row(Modifier.fillMaxWidth()) {
+    val ev: @Composable (Modifier) -> Unit = { m ->
         ValueCell(
             evLabel(s.evSteps, stepEv),
             "EV",
             state.panel == Panel.EV,
             if (s.exposureFullyManual) Dim else Color.White,
-            Modifier.weight(1f),
+            m,
         ) { toggle(Panel.EV) }
+    }
+    val shutter: @Composable (Modifier) -> Unit = { m ->
         ValueCell(
             exposure?.let { shutterLabel(it) } ?: "—",
             if (s.shutterAuto) deviationText ?: "EXP. · AUTO" else "EXPOSICIÓN",
             state.panel == Panel.SHUTTER,
             if (s.shutterAuto && deviationText != null) Amber else Color.White,
-            Modifier.weight(1f),
+            m,
             labelColor = if (s.shutterAuto && deviationText != null) Amber else Dim,
         ) { toggle(Panel.SHUTTER) }
+    }
+    val isoCell: @Composable (Modifier) -> Unit = { m ->
         ValueCell(
             iso?.toString() ?: "—",
             if (s.isoAuto) deviationText ?: "ISO · AUTO" else "ISO",
             state.panel == Panel.ISO,
             if (digital || (s.isoAuto && deviationText != null)) Amber else Color.White,
-            Modifier.weight(1f),
+            m,
             labelColor = if (s.isoAuto && deviationText != null) Amber else Dim,
         ) { toggle(Panel.ISO) }
+    }
+    val focus: @Composable (Modifier) -> Unit = { m ->
         ValueCell(
             focusValue?.let { focusLabel(it) } ?: "—",
             focusTag,
             state.panel == Panel.FOCUS,
             Color.White,
-            Modifier.weight(1f),
+            m,
         ) { toggle(Panel.FOCUS) }
+    }
+
+    if (grid) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth()) {
+                ev(Modifier.weight(1f))
+                shutter(Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth()) {
+                isoCell(Modifier.weight(1f))
+                focus(Modifier.weight(1f))
+            }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth()) {
+            ev(Modifier.weight(1f))
+            shutter(Modifier.weight(1f))
+            isoCell(Modifier.weight(1f))
+            focus(Modifier.weight(1f))
+        }
     }
 }
 
@@ -621,56 +704,72 @@ private fun RoundButton(text: String, description: String, onClick: () -> Unit) 
     }
 }
 
+private fun CameraUiState.busy(): Boolean = busyMessage != null || countdown > 0
+
+@Composable
+private fun LensSelector(state: CameraUiState, actions: CameraActions) {
+    val backLenses = state.lenses.filter { !it.isFront }
+    val busy = state.busy()
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Faint)
+            .padding(3.dp),
+    ) {
+        for (lens in backLenses) {
+            val selected = lens.id == state.lensId
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Color.White else Color.Transparent)
+                    .clickable(enabled = !busy) { actions.onLens(lens.id) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    lens.label,
+                    color = if (selected) Color.Black else Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShutterButton(state: CameraUiState, actions: CameraActions) {
+    val busy = state.busy()
+    Box(
+        Modifier
+            .size(76.dp)
+            .clip(CircleShape)
+            .background(if (busy) Color.Gray else Color.White)
+            .clickable(enabled = !busy && state.hasPermission, onClick = actions.onShutter)
+            .semantics { contentDescription = "Disparar" },
+    )
+}
+
+@Composable
+private fun FrontButton(state: CameraUiState, actions: CameraActions) {
+    RoundButton("⇄", "Cambiar a la cámara frontal o trasera") { if (!state.busy()) actions.onToggleFront() }
+}
+
 @Composable
 private fun BottomRow(state: CameraUiState, actions: CameraActions) {
-    val backLenses = state.lenses.filter { !it.isFront }
-    val busy = state.busyMessage != null || state.countdown > 0
     Box(
         Modifier
             .fillMaxWidth()
             .height(100.dp)
             .padding(horizontal = 14.dp),
     ) {
-        Row(
-            Modifier
-                .align(Alignment.CenterStart)
-                .clip(RoundedCornerShape(50))
-                .background(Faint)
-                .padding(3.dp),
-        ) {
-            for (lens in backLenses) {
-                val selected = lens.id == state.lensId
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) Color.White else Color.Transparent)
-                        .clickable(enabled = !busy) { actions.onLens(lens.id) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        lens.label,
-                        color = if (selected) Color.Black else Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    )
-                }
-            }
-        }
-        Box(
-            Modifier
-                .align(Alignment.Center)
-                .size(76.dp)
-                .clip(CircleShape)
-                .background(if (busy) Color.Gray else Color.White)
-                .clickable(enabled = !busy && state.hasPermission, onClick = actions.onShutter)
-                .semantics { contentDescription = "Disparar" },
-        )
+        Box(Modifier.align(Alignment.CenterStart)) { LensSelector(state, actions) }
+        Box(Modifier.align(Alignment.Center)) { ShutterButton(state, actions) }
         Row(
             Modifier.align(Alignment.CenterEnd),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RoundButton("⇄", "Cambiar a la cámara frontal o trasera") { if (!busy) actions.onToggleFront() }
+            FrontButton(state, actions)
             RoundButton("☰", "Ajustes") { state.showSettings = true }
         }
     }

@@ -43,6 +43,16 @@ class PreviewView(
         requestRender()
     }
 
+    /**
+     * Giro de la pantalla en grados. La matriz de la SurfaceTexture deja la
+     * imagen derecha para el móvil en vertical; con la pantalla girada hay que
+     * girarla en sentido contrario.
+     */
+    fun setDisplayRotation(degrees: Int) {
+        renderer.displayRotation = degrees
+        requestRender()
+    }
+
     /** Tamaño del buffer de la cámara, para que el peaking compare píxeles vecinos. */
     fun setBufferSize(width: Int, height: Int) {
         if (width > 0 && height > 0) {
@@ -57,6 +67,7 @@ class PreviewView(
     ) : GLSurfaceView.Renderer {
 
         @Volatile var peaking = false
+        @Volatile var displayRotation = 0
         @Volatile var texelX = 1f / 1440
         @Volatile var texelY = 1f / 1080
 
@@ -100,6 +111,7 @@ class PreviewView(
             texture.getTransformMatrix(texMatrix)
 
             Matrix.setIdentityM(mvpMatrix, 0)
+            if (displayRotation != 0) Matrix.rotateM(mvpMatrix, 0, displayRotation.toFloat(), 0f, 0f, 1f)
 
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)

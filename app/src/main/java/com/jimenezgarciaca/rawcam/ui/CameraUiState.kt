@@ -44,6 +44,9 @@ class CameraUiState {
     /** Enfoque fijado en el punto (mantener pulsado). */
     var focusLocked by mutableStateOf(false)
 
+    /** Giro de la pantalla en grados (0, 90, 180, 270). */
+    var displayRotation by mutableStateOf(0)
+
     /** Destello breve del visor al disparar. */
     var flash by mutableStateOf(false)
 

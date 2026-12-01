@@ -142,7 +142,7 @@ Pendiente de empezar: antes hay que cerrar la release 2 con las pruebas de los �
 
 - Logo de la app (icono del lanzador).
 
-- Uso en horizontal con disposición propia (lienzo "RAWcam — visor", pantalla "Horizontal B"): visor 4:3 a la izquierda; a la derecha histograma, valores en 2x2, escala, objetivos y ETTR; disparador en el borde derecho. La app gira con el móvil sin cerrar la cámara; hay que adaptar al giro de la pantalla la imagen del visor, el enfoque al tocar y el aviso de quemado.
+- Uso en horizontal con disposición propia (escrito en la rama `horizontal`, pendiente de probar) (lienzo "RAWcam — visor", pantalla "Horizontal B"): visor 4:3 a la izquierda; a la derecha histograma, valores en 2x2, escala, objetivos y ETTR; disparador en el borde derecho. La app gira con el móvil sin cerrar la cámara; hay que adaptar al giro de la pantalla la imagen del visor, el enfoque al tocar y el aviso de quemado.
 
 Descartado (30 de noviembre de 2026): modos personalizados C1-C3, porque añaden menús a una interfaz que se ha querido mínima, y disparo con mando Bluetooth, porque la mayoría de mandos se presentan como teclas de volumen y esas ya disparan.
 

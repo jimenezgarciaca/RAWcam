@@ -11,10 +11,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.RAWcam">
 
+        <!-- Gira con el móvil sin recrearse, para no cerrar la cámara en cada giro. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true"
-            android:screenOrientation="portrait">
+            android:screenOrientation="sensor">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
