@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -358,44 +359,67 @@ private fun LevelOverlay(rollDegrees: Float) {
 @Composable
 private fun ClipOverlay(stats: RawStats, sensorOrientation: Int, front: Boolean, displayRotation: Int) {
     if (stats.clippedFraction <= 0f) return
+    // Las celdas se calculan una vez por análisis (3 por segundo), no en cada fotograma del parpadeo.
+    val cells = remember(stats, sensorOrientation, front, displayRotation) {
+        clipCells(stats, sensorOrientation, front, displayRotation)
+    }
     val transition = rememberInfiniteTransition(label = "quemado")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = 0.25f,
         targetValue = 0.7f,
         animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
         label = "alfa",
     )
-    Canvas(Modifier.fillMaxSize()) {
-        val gw = stats.maskWidth
-        val gh = stats.maskHeight
-        // La rejilla se transpone una vez por el giro del sensor y otra por el de la pantalla.
-        val transposed = (sensorOrientation == 90 || sensorOrientation == 270) !=
-            (displayRotation == 90 || displayRotation == 270)
-        val cellU = if (transposed) 1f / gh else 1f / gw
-        val cellV = if (transposed) 1f / gw else 1f / gh
-        val color = Color(0xFFFF1744).copy(alpha = alpha)
-        for (cy in 0 until gh) {
-            for (cx in 0 until gw) {
-                if (!stats.clipMask[cy * gw + cx]) continue
-                val sx = (cx + 0.5f) / gw
-                val sy = (cy + 0.5f) / gh
-                // Inverso de la conversión visor → sensor de CameraController.regionFor.
-                val (x, nv) = when (sensorOrientation) {
-                    90 -> (1f - sy) to sx
-                    180 -> (1f - sx) to (1f - sy)
-                    270 -> sy to (1f - sx)
-                    else -> sx to sy
-                }
-                val nu = if (front) 1f - x else x
-                val (u, v) = naturalToDisplay(nu, nv, displayRotation)
-                drawRect(
-                    color,
-                    topLeft = Offset((u - cellU / 2) * size.width, (v - cellV / 2) * size.height),
-                    size = Size(cellU * size.width + 1f, cellV * size.height + 1f),
-                )
-            }
+    // El parpadeo solo cambia la opacidad de la capa: no recompone ni vuelve a dibujar las celdas.
+    Canvas(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }) {
+        val color = Color(0xFFFF1744)
+        val w = cells.cellU * size.width + 1f
+        val h = cells.cellV * size.height + 1f
+        var i = 0
+        while (i < cells.centers.size) {
+            val u = cells.centers[i]
+            val v = cells.centers[i + 1]
+            drawRect(
+                color,
+                topLeft = Offset((u - cells.cellU / 2) * size.width, (v - cells.cellV / 2) * size.height),
+                size = Size(w, h),
+            )
+            i += 2
         }
     }
+}
+
+/** Centros (u, v alternos, en coordenadas del visor) de las celdas quemadas y su tamaño. */
+private class ClipCells(val centers: FloatArray, val cellU: Float, val cellV: Float)
+
+private fun clipCells(stats: RawStats, sensorOrientation: Int, front: Boolean, displayRotation: Int): ClipCells {
+    val gw = stats.maskWidth
+    val gh = stats.maskHeight
+    // La rejilla se transpone una vez por el giro del sensor y otra por el de la pantalla.
+    val transposed = (sensorOrientation == 90 || sensorOrientation == 270) !=
+        (displayRotation == 90 || displayRotation == 270)
+    val cellU = if (transposed) 1f / gh else 1f / gw
+    val cellV = if (transposed) 1f / gw else 1f / gh
+    val out = ArrayList<Float>()
+    for (cy in 0 until gh) {
+        for (cx in 0 until gw) {
+            if (!stats.clipMask[cy * gw + cx]) continue
+            val sx = (cx + 0.5f) / gw
+            val sy = (cy + 0.5f) / gh
+            // Inverso de la conversión visor → sensor de CameraController.regionFor.
+            val (x, nv) = when (sensorOrientation) {
+                90 -> (1f - sy) to sx
+                180 -> (1f - sx) to (1f - sy)
+                270 -> sy to (1f - sx)
+                else -> sx to sy
+            }
+            val nu = if (front) 1f - x else x
+            val (u, v) = naturalToDisplay(nu, nv, displayRotation)
+            out += u
+            out += v
+        }
+    }
+    return ClipCells(out.toFloatArray(), cellU, cellV)
 }
 
 private fun percentText(fraction: Float): String {

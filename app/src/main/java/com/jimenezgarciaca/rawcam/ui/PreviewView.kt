@@ -106,6 +106,16 @@ class PreviewView(
         private var viewHeight = 0
 
         private var program = 0
+
+        // Posiciones de atributos y uniformes: se buscan una vez, no en cada fotograma.
+        private var aPosition = 0
+        private var aTexCoord = 0
+        private var uMvp = 0
+        private var uZoom = 0
+        private var uTexMatrix = 0
+        private var uTexture = 0
+        private var uPeaking = 0
+        private var uTexel = 0
         private var textureId = 0
         private var surfaceTexture: SurfaceTexture? = null
         private val texMatrix = FloatArray(16)
@@ -124,6 +134,14 @@ class PreviewView(
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
             program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            aPosition = GLES20.glGetAttribLocation(program, "aPosition")
+            aTexCoord = GLES20.glGetAttribLocation(program, "aTexCoord")
+            uMvp = GLES20.glGetUniformLocation(program, "uMvp")
+            uZoom = GLES20.glGetUniformLocation(program, "uZoom")
+            uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix")
+            uTexture = GLES20.glGetUniformLocation(program, "uTexture")
+            uPeaking = GLES20.glGetUniformLocation(program, "uPeaking")
+            uTexel = GLES20.glGetUniformLocation(program, "uTexel")
 
             val texture = SurfaceTexture(textureId)
             texture.setOnFrameAvailableListener { view.requestRender() }
@@ -181,21 +199,19 @@ class PreviewView(
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glUseProgram(program)
 
-            val aPosition = GLES20.glGetAttribLocation(program, "aPosition")
-            val aTexCoord = GLES20.glGetAttribLocation(program, "aTexCoord")
             GLES20.glEnableVertexAttribArray(aPosition)
             GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 0, vertices)
             GLES20.glEnableVertexAttribArray(aTexCoord)
             GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 0, texCoords)
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMvp"), 1, false, mvpMatrix, 0)
-            GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "uZoom"), zoomCx, zoomCy, zoom)
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, texMatrix, 0)
+            GLES20.glUniformMatrix4fv(uMvp, 1, false, mvpMatrix, 0)
+            GLES20.glUniform3f(uZoom, zoomCx, zoomCy, zoom)
+            GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, texMatrix, 0)
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uPeaking"), if (peak) 1f else 0f)
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexel"), texelX, texelY)
+            GLES20.glUniform1i(uTexture, 0)
+            GLES20.glUniform1f(uPeaking, if (peak) 1f else 0f)
+            GLES20.glUniform2f(uTexel, texelX, texelY)
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             GLES20.glDisableVertexAttribArray(aPosition)

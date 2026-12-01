@@ -96,10 +96,6 @@ class CameraController(private val context: Context) {
     @Volatile
     private var focusLocked = false
 
-    /** El punto lo ha elegido el usuario: solo entonces se mide la exposición ahí. */
-    @Volatile
-    private var focusChosen = false
-
     @Volatile
     var metering = Metering(16_666_666L, 100)
         private set
@@ -151,7 +147,6 @@ class CameraController(private val context: Context) {
         this.settings = initial
         this.focusPoint = 0.5f to 0.5f
         this.focusLocked = false
-        this.focusChosen = false
         this.ownAeReady = false
         this.magnify = 1
         try {
@@ -340,7 +335,6 @@ class CameraController(private val context: Context) {
         if (s.focusAuto && !settings.focusAuto) {
             focusPoint = 0.5f to 0.5f
             focusLocked = false
-            focusChosen = false
         }
         settings = s
         startPreview()
@@ -487,7 +481,6 @@ class CameraController(private val context: Context) {
         if (!settings.focusAuto || !supportsFocusPoint()) return false
         focusPoint = u to v
         focusLocked = lock
-        focusChosen = true
         sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
         startPreview()
         if (lock) sendAfTrigger(CM.CONTROL_AF_TRIGGER_START)
@@ -498,7 +491,6 @@ class CameraController(private val context: Context) {
     fun resetFocus() {
         focusPoint = 0.5f to 0.5f
         focusLocked = false
-        focusChosen = false
         sendAfTrigger(CM.CONTROL_AF_TRIGGER_CANCEL)
         startPreview()
     }
