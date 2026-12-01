@@ -112,7 +112,7 @@ Criterio de salida: sustituye a la cámara de Pixel para fotografía con trípod
 
 ## Release 2 — Asistencia a la exposición
 
-Estado (30 de noviembre de 2026): escrita en `main`, pendiente de probar.
+Estado (1 de diciembre de 2026): cerrada. Probado en el Pixel 8: el aviso de quemado coincide con las zonas saturadas (papel, mesa y pantalla en una toma forzada), y el DNG en automático sale con el brillo del visor (media del verde 0,101 frente al objetivo de 0,10; margen hasta la saturación de 1,6 EV en el DNG frente a +1,4 EV en el visor).
 
 Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el preview pide un RAW de cada diez frames (3 por segundo) y se analiza una muestra de bloques 2x2 del patrón Bayer.
 
@@ -130,7 +130,7 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 ## Release 3 — Series, metadatos y flujo con darktable
 
-Pendiente de empezar: antes hay que cerrar la release 2 con las pruebas de los últimos cambios (posición del aviso de quemado y exposición automática propia).
+Estado (1 de diciembre de 2026): hechos y unidos a `main` los ajustes de uso y la disposición en horizontal. Pendiente: horquillado, carpetas por serie, XMP, GPS y logo.
 
 - Horquillado de exposición en RAW (3, 5 o 7 disparos, paso configurable) con `captureBurst`.
 
@@ -163,8 +163,6 @@ Todo con trípode. El apilado se hace fuera de la app.
 Si la release 0 da un ritmo de escritura bajo, este bloque se limita al intervalómetro y a ráfagas cortas.
 
 ## Backlog (sin release asignada)
-
-- Focus peaking mediante un shader de bordes en el visor.
 
 - Horquillado de enfoque para apilar en macro. Aporta poco fuera de macro, porque el sensor ya da mucha profundidad de campo.
 
