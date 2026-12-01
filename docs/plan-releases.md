@@ -174,6 +174,18 @@ Descartado (30 de noviembre de 2026): modos personalizados C1-C3, porque añaden
 
 ## Release 4 — Enfoque manual, encuadre y homogeneización de la interfaz
 
+Estado (1 de diciembre de 2026): escrita en la rama `r4`, pendiente de probar.
+
+Decisiones de implementación:
+
+- Lupa solo con enfoque manual: un toque en el visor amplía ×5 ese punto, otro toque desplaza la zona, doble toque la quita; en el panel de foco, el botón Lupa pasa por ×5, ×10 y sin ampliar. Recorta en el sensor si la cámara física acepta el recorte por petición; si no, amplía la imagen del visor y lo indica con "(visor)". Al disparar se quita. Con la lupa se ocultan el aviso de quemado, el recuadro de enfoque y el nivel, que no cuadrarían.
+
+- Medio recorrido: mantener el disparador más de 0,35 s fija el enfoque en el punto y activa AE-L (borde ámbar); al soltar dispara y después vuelve a como estaba. Si el dedo sale del botón, se cancela sin disparar.
+
+- Marcos de recorte: solo guía en el visor y etiqueta `RAWcam|recorte|3:2` en la foto; el DNG se guarda entero, porque darktable no aplica recortes desde los metadatos incrustados.
+
+- Miniatura: es la imagen del visor en el momento de disparar (no se decodifica el DNG); al abrir la app se recupera la de la última foto de RAWcam. Al tocarla se abre con la acción de revisión de las apps de cámara y, si nadie la atiende, con la de ver.
+
 - Ampliación del visor (5x y 10x) sobre una zona, para enfocar a mano. Con recorte en el sensor para no perder detalle.
 
 - Medio recorrido del disparador: mantener pulsado bloquea enfoque y exposición; al soltar, dispara.
