@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -132,9 +133,6 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 ) {
                     CompactHistogram(state, actions)
                     ValuesRow(state, grid = true)
-                    Box(Modifier.fillMaxWidth().height(52.dp)) {
-                        state.panel?.let { ScaleRow(it, state, actions) }
-                    }
                     Spacer(Modifier.weight(1f))
                 }
                 Column(
@@ -215,6 +213,21 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Center),
             )
+        }
+        // En horizontal, la rueda va en vertical sobre el borde derecho del
+        // visor, a toda la altura, y solo mientras se ajusta un valor.
+        val landscape = state.displayRotation == 90 || state.displayRotation == 270
+        val panel = state.panel
+        if (landscape && panel != null && state.hasPermission) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(80.dp)
+                    .background(Color(0x99000000)),
+            ) {
+                ScaleRow(panel, state, actions, vertical = true)
+            }
         }
         // Selector de objetivo dentro del visor, abajo en el centro.
         if (state.hasPermission) {
@@ -425,14 +438,17 @@ private fun CompactHistogram(state: CameraUiState, actions: CameraActions) {
             .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
         HistogramCanvas(stats, Modifier.fillMaxWidth().height(40.dp))
+        // ETTR en su propia línea: entre los dos textos no cabía y cortaba "quemado".
         Row(
             Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             ShadowText(stats)
-            Pill("ETTR", selected = false, onClick = actions.onEttr)
             ClipText(stats)
+        }
+        Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+            Pill("ETTR", selected = false, onClick = actions.onEttr)
         }
     }
 }
@@ -631,10 +647,14 @@ private fun ScaleValue(text: String, selected: Boolean, color: Color = Color.Whi
 }
 
 /**
- * Rueda de valores, como el dial de una cámara: se arrastra en horizontal y
- * avanza un valor (tercio de paso) cada [stepDp], con un toque háptico. Solo
- * los pasos completos llevan número. Si el parámetro está en automático, la
- * rueda arranca en el valor que se está aplicando.
+ * Rueda de valores, como el dial de una cámara: avanza un valor (tercio de
+ * paso) cada [stepDp] de arrastre, con un toque háptico. Solo los pasos
+ * completos llevan número. Si el parámetro está en automático, la rueda
+ * arranca en el valor que se está aplicando.
+ *
+ * En horizontal ([vertical] = false) los valores altos quedan a la derecha y
+ * se arrastra hacia la izquierda para subir. En vertical los valores altos
+ * quedan arriba y se arrastra hacia abajo para subir: la regla sigue al dedo.
  */
 @Composable
 private fun <T> Dial(
@@ -645,6 +665,7 @@ private fun <T> Dial(
     isMajor: (T) -> Boolean,
     onChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    vertical: Boolean = false,
     colorFor: (T) -> Color = { Color.White },
 ) {
     if (values.isEmpty()) return
@@ -659,64 +680,142 @@ private fun <T> Dial(
     LaunchedEffect(current, values) {
         if (!dragging) index = current.coerceIn(0, values.lastIndex)
     }
+    // amount > 0 desplaza la regla hacia valores más bajos en horizontal y
+    // hacia valores más altos en vertical.
+    fun drag(amount: Float) {
+        val delta = if (vertical) -amount else amount
+        offset += delta
+        var moved = false
+        while (offset <= -stepPx && index < values.lastIndex) {
+            offset += stepPx
+            index++
+            moved = true
+        }
+        while (offset >= stepPx && index > 0) {
+            offset -= stepPx
+            index--
+            moved = true
+        }
+        if ((index == 0 && offset > 0f) || (index == values.lastIndex && offset < 0f)) offset = 0f
+        if (moved) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onChangeState.value(index)
+        }
+    }
+    fun end() {
+        dragging = false
+        offset = 0f
+    }
     Canvas(
-        modifier
-            .fillMaxHeight()
-            .pointerInput(values) {
-                detectHorizontalDragGestures(
+        modifier.pointerInput(values, vertical) {
+            if (vertical) {
+                detectVerticalDragGestures(
                     onDragStart = { dragging = true },
-                    onDragEnd = {
-                        dragging = false
-                        offset = 0f
-                    },
-                    onDragCancel = {
-                        dragging = false
-                        offset = 0f
-                    },
+                    onDragEnd = { end() },
+                    onDragCancel = { end() },
                 ) { change, amount ->
                     change.consume()
-                    offset += amount
-                    var moved = false
-                    while (offset <= -stepPx && index < values.lastIndex) {
-                        offset += stepPx
-                        index++
-                        moved = true
-                    }
-                    while (offset >= stepPx && index > 0) {
-                        offset -= stepPx
-                        index--
-                        moved = true
-                    }
-                    if ((index == 0 && offset > 0f) || (index == values.lastIndex && offset < 0f)) offset = 0f
-                    if (moved) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onChangeState.value(index)
-                    }
+                    drag(amount)
+                }
+            } else {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true },
+                    onDragEnd = { end() },
+                    onDragCancel = { end() },
+                ) { change, amount ->
+                    change.consume()
+                    drag(amount)
+                }
+            }
+        },
+    ) {
+        val stroke = 1.5.dp.toPx()
+        val marker = if (auto) Dim else Amber
+        if (vertical) {
+            val cy = size.height / 2f
+            val majorLen = 16.dp.toPx()
+            val minorLen = 9.dp.toPx()
+            val labelRight = size.width - 30.dp.toPx()
+            for (i in values.indices) {
+                // offset va en sentido de valores más bajos: en vertical, hacia arriba.
+                val y = cy - (i - index) * stepPx - offset
+                if (y < -40f || y > size.height + 40f) continue
+                val value = values[i]
+                val major = isMajor(value)
+                val base = colorFor(value)
+                val fade = (1f - kotlin.math.abs(y - cy) / (size.height / 2f)).coerceIn(0.15f, 1f)
+                val tickColor = base.copy(alpha = fade * if (major) 0.9f else 0.5f)
+                val len = if (major) majorLen else minorLen
+                drawLine(tickColor, Offset(size.width - len, y), Offset(size.width, y), stroke)
+                if (major) {
+                    val text = textMeasurer.measure(
+                        label(value),
+                        TextStyle(color = base.copy(alpha = fade), fontSize = 12.sp),
+                    )
+                    drawText(text, topLeft = Offset(labelRight - text.size.width, y - text.size.height / 2f))
+                }
+            }
+            drawLine(marker, Offset(size.width - 26.dp.toPx(), cy), Offset(size.width, cy), 2.5.dp.toPx())
+        } else {
+            val cx = size.width / 2f
+            for (i in values.indices) {
+                val x = cx + (i - index) * stepPx + offset
+                if (x < -40f || x > size.width + 40f) continue
+                val value = values[i]
+                val major = isMajor(value)
+                val base = colorFor(value)
+                val fade = (1f - kotlin.math.abs(x - cx) / (size.width / 2f)).coerceIn(0.15f, 1f)
+                val tickColor = base.copy(alpha = fade * if (major) 0.9f else 0.5f)
+                val tick = if (major) size.height * 0.32f else size.height * 0.18f
+                drawLine(tickColor, Offset(x, size.height - tick), Offset(x, size.height), stroke)
+                if (major) {
+                    val text = textMeasurer.measure(
+                        label(value),
+                        TextStyle(color = base.copy(alpha = fade), fontSize = 12.sp),
+                    )
+                    drawText(text, topLeft = Offset(x - text.size.width / 2f, 2.dp.toPx()))
+                }
+            }
+            drawLine(marker, Offset(cx, size.height * 0.45f), Offset(cx, size.height), 2.5.dp.toPx())
+        }
+    }
+}
+
+/**
+ * Deslizador vertical de enfoque: arriba infinito (0 dioptrías), abajo la
+ * distancia mínima. Se toca o se arrastra a la posición deseada.
+ */
+@Composable
+private fun VerticalFocusSlider(value: Float, max: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val onChangeState = rememberUpdatedState(onChange)
+    Canvas(
+        modifier
+            .pointerInput(max) {
+                val pad = 10.dp.toPx()
+                fun set(y: Float) {
+                    val len = (size.height - 2 * pad).coerceAtLeast(1f)
+                    onChangeState.value(((y - pad) / len).coerceIn(0f, 1f) * max)
+                }
+                detectVerticalDragGestures(onDragStart = { o -> set(o.y) }) { change, _ ->
+                    change.consume()
+                    set(change.position.y)
+                }
+            }
+            .pointerInput(max) {
+                val pad = 10.dp.toPx()
+                detectTapGestures { o ->
+                    val len = (size.height - 2 * pad).coerceAtLeast(1f)
+                    onChangeState.value(((o.y - pad) / len).coerceIn(0f, 1f) * max)
                 }
             },
     ) {
+        val pad = 10.dp.toPx()
         val cx = size.width / 2f
-        val stroke = 1.5.dp.toPx()
-        for (i in values.indices) {
-            val x = cx + (i - index) * stepPx + offset
-            if (x < -40f || x > size.width + 40f) continue
-            val value = values[i]
-            val major = isMajor(value)
-            val base = colorFor(value)
-            val fade = (1f - kotlin.math.abs(x - cx) / (size.width / 2f)).coerceIn(0.15f, 1f)
-            val tickColor = base.copy(alpha = fade * if (major) 0.9f else 0.5f)
-            val tick = if (major) size.height * 0.32f else size.height * 0.18f
-            drawLine(tickColor, Offset(x, size.height - tick), Offset(x, size.height), stroke)
-            if (major) {
-                val text = textMeasurer.measure(
-                    label(value),
-                    TextStyle(color = base.copy(alpha = fade), fontSize = 12.sp),
-                )
-                drawText(text, topLeft = Offset(x - text.size.width / 2f, 2.dp.toPx()))
-            }
-        }
-        val marker = if (auto) Dim else Amber
-        drawLine(marker, Offset(cx, size.height * 0.45f), Offset(cx, size.height), 2.5.dp.toPx())
+        val len = size.height - 2 * pad
+        val y = pad + (value / max).coerceIn(0f, 1f) * len
+        drawLine(Color(0x66FFFFFF), Offset(cx, pad), Offset(cx, size.height - pad), 3.dp.toPx())
+        drawLine(Amber, Offset(cx, pad), Offset(cx, y), 3.dp.toPx())
+        drawCircle(Color.White, 9.dp.toPx(), Offset(cx, y))
     }
 }
 
@@ -736,20 +835,43 @@ private fun nearestIndex(values: List<Double>, target: Double?): Int {
 }
 
 @Composable
-private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions) {
+private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions, vertical: Boolean = false) {
     val lens = state.lens ?: return
     val s = state.settings
-    val rowModifier = Modifier
-        .fillMaxSize()
-        .padding(horizontal = 10.dp)
+
+    // Marco común: en horizontal, el botón a la izquierda y la rueda a lo
+    // ancho; en vertical, el botón arriba y la rueda a lo alto.
+    @Composable
+    fun Frame(pill: @Composable () -> Unit, body: @Composable (Modifier) -> Unit) {
+        if (vertical) {
+            Column(
+                Modifier.fillMaxSize().padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                pill()
+                Spacer(Modifier.height(8.dp))
+                body(Modifier.weight(1f).fillMaxWidth())
+            }
+        } else {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                pill()
+                Spacer(Modifier.width(8.dp))
+                body(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    }
+
     when (panel) {
         Panel.SHUTTER -> {
             val values = shutterValues(lens.exposureRange)
             val shown = if (s.shutterAuto) state.planned?.first ?: state.readout?.exposureNs else s.exposureNs
             val current = nearestIndex(values.map { it.toDouble() }, shown?.toDouble())
-            Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
-                Pill("AUTO", selected = s.shutterAuto, color = Amber) { actions.onSettings(s.copy(shutterAuto = true)) }
-                Spacer(Modifier.width(8.dp))
+            Frame(
+                pill = { Pill("AUTO", selected = s.shutterAuto, color = Amber) { actions.onSettings(s.copy(shutterAuto = true)) } },
+            ) { m ->
                 Dial(
                     values = values,
                     current = current,
@@ -757,7 +879,8 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
                     label = { shutterLabel(it).removeSuffix(" s").let { t -> if (t.contains('/')) t else "$t\"" } },
                     isMajor = { isMajorShutter(it) },
                     onChange = { i -> actions.onSettings(state.settings.copy(shutterAuto = false, exposureNs = values[i])) },
-                    modifier = Modifier.weight(1f),
+                    modifier = m,
+                    vertical = vertical,
                 )
             }
         }
@@ -767,9 +890,9 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
             val values = isoDialValues(lens.isoRange, maxAnalog)
             val shown = if (s.isoAuto) state.planned?.second ?: state.readout?.iso else s.iso
             val current = nearestIndex(values.map { it.toDouble() }, shown?.toDouble())
-            Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
-                Pill("AUTO", selected = s.isoAuto, color = Amber) { actions.onSettings(s.copy(isoAuto = true)) }
-                Spacer(Modifier.width(8.dp))
+            Frame(
+                pill = { Pill("AUTO", selected = s.isoAuto, color = Amber) { actions.onSettings(s.copy(isoAuto = true)) } },
+            ) { m ->
                 Dial(
                     values = values,
                     current = current,
@@ -777,7 +900,8 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
                     label = { it.toString() },
                     isMajor = { isMajorIso(it, lens.isoRange, maxAnalog) },
                     onChange = { i -> actions.onSettings(state.settings.copy(isoAuto = false, iso = values[i])) },
-                    modifier = Modifier.weight(1f),
+                    modifier = m,
+                    vertical = vertical,
                     // Por encima del máximo analógico, en ámbar: es ganancia digital.
                     colorFor = { if (maxAnalog != null && it > maxAnalog) Amber else Color.White },
                 )
@@ -787,16 +911,18 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
         Panel.EV -> {
             val range = lens.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
             val stepEv = lens.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
-            Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
-                if (range == null || range.lower == range.upper) {
+            if (range == null || range.lower == range.upper) {
+                Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
                     Text("Sin compensación de exposición", color = Dim, fontSize = 13.sp)
-                } else {
-                    // Pasos de 1/3 EV cuando el paso nativo es 1/6.
-                    val unit = if (stepEv < 0.3) 2 else 1
-                    val values = (range.lower..range.upper).filter { it % unit == 0 }
-                    val current = values.indexOf(s.evSteps).coerceAtLeast(0)
-                    Pill("0", selected = s.evSteps == 0) { actions.onSettings(s.copy(evSteps = 0)) }
-                    Spacer(Modifier.width(8.dp))
+                }
+            } else {
+                // Pasos de 1/3 EV cuando el paso nativo es 1/6.
+                val unit = if (stepEv < 0.3) 2 else 1
+                val values = (range.lower..range.upper).filter { it % unit == 0 }
+                val current = values.indexOf(s.evSteps).coerceAtLeast(0)
+                Frame(
+                    pill = { Pill("0", selected = s.evSteps == 0) { actions.onSettings(s.copy(evSteps = 0)) } },
+                ) { m ->
                     Dial(
                         values = values,
                         current = current,
@@ -804,7 +930,8 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
                         label = { evLabel(it, stepEv) },
                         isMajor = { kotlin.math.abs(it * stepEv - Math.round(it * stepEv)) < 1e-6 },
                         onChange = { i -> actions.onSettings(state.settings.copy(evSteps = values[i])) },
-                        modifier = Modifier.weight(1f),
+                        modifier = m,
+                        vertical = vertical,
                     )
                 }
             }
@@ -812,26 +939,45 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions)
 
         Panel.FOCUS -> {
             val minFocus = lens.minFocusDiopters
-            Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
+            val pill: @Composable () -> Unit = {
                 Pill("AUTO", selected = s.focusAuto && !state.focusLocked, color = Amber) {
                     actions.onSettings(s.copy(focusAuto = true))
                     actions.onResetFocus()
                 }
-                Spacer(Modifier.width(10.dp))
+            }
+            Frame(pill = pill) { m ->
                 if (minFocus <= 0f) {
-                    Text("Foco fijo", color = Dim, fontSize = 13.sp)
+                    Box(m, contentAlignment = Alignment.Center) {
+                        Text("Foco fijo", color = Dim, fontSize = 13.sp)
+                    }
                 } else {
                     val current = if (s.focusAuto) (state.readout?.focusDiopters ?: 0f) else s.focusDiopters
-                    Text("∞", color = Dim, fontSize = 13.sp)
-                    Slider(
-                        value = current.coerceIn(0f, minFocus),
-                        onValueChange = { v -> actions.onSettings(s.copy(focusAuto = false, focusDiopters = v)) },
-                        valueRange = 0f..minFocus,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 6.dp),
-                    )
-                    Text(focusLabel(minFocus), color = Dim, fontSize = 13.sp)
+                    val set: (Float) -> Unit = { v -> actions.onSettings(s.copy(focusAuto = false, focusDiopters = v)) }
+                    if (vertical) {
+                        Column(m, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("∞", color = Dim, fontSize = 13.sp)
+                            VerticalFocusSlider(
+                                value = current.coerceIn(0f, minFocus),
+                                max = minFocus,
+                                onChange = set,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                            Text(focusLabel(minFocus), color = Dim, fontSize = 11.sp, maxLines = 1)
+                        }
+                    } else {
+                        Row(m, verticalAlignment = Alignment.CenterVertically) {
+                            Text("∞", color = Dim, fontSize = 13.sp)
+                            Slider(
+                                value = current.coerceIn(0f, minFocus),
+                                onValueChange = set,
+                                valueRange = 0f..minFocus,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 6.dp),
+                            )
+                            Text(focusLabel(minFocus), color = Dim, fontSize = 13.sp)
+                        }
+                    }
                 }
             }
         }
