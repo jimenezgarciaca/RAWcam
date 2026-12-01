@@ -66,6 +66,9 @@ private const val SLOWEST_AUTO_SHUTTER_NS = 66_666_666L
  */
 private const val MAX_RAW_IMAGES = 11
 
+/** Tomas que se lanzan de una vez: las que caben en el lector dejando sitio al análisis. */
+private const val CAPTURE_CHUNK = 8
+
 /** Lado de la zona de enfoque, como fracción del ancho del área activa. */
 private const val FOCUS_REGION_FRACTION = 0.12f
 
@@ -114,6 +117,12 @@ class CameraController(private val context: Context) {
 
     /** Se llama en el hilo de cámara con cada análisis (3 veces por segundo). */
     var onStats: ((RawStats) -> Unit)? = null
+
+    /**
+     * Exposímetro con exposición e ISO manuales: EV de diferencia entre la
+     * foto y lo que pide la medición (positivo: más clara). Nulo si no aplica.
+     */
+    var onMeter: ((Double?) -> Unit)? = null
 
     /** Exposición × ISO de los últimos frames del preview, por marca de tiempo (solo hilo de cámara). */
     private val frameProducts = object : LinkedHashMap<Long, Double>() {
@@ -275,6 +284,23 @@ class CameraController(private val context: Context) {
     }
 
     /**
+     * Exposición × ISO "neutra" (sin compensación) que pide la medición, a
+     * partir del fotograma analizado, que se hizo con [product].
+     */
+    private fun neededProduct(l: Lens, stats: RawStats, s: ShotSettings, product: Double, comp: Double): Double {
+        val headroom = stats.headroomEv
+        return when {
+            s.meteringMode == MeteringMode.HIGHLIGHTS && stats.clippedFraction > 0.0005f -> product / 2.0 / comp
+            s.meteringMode == MeteringMode.HIGHLIGHTS && headroom != null ->
+                product * 2.0.pow(headroom - HIGHLIGHT_MARGIN_EV) / comp
+            else -> {
+                val mean = meteringMean(l, stats, s.meteringMode).coerceAtLeast(0.002f)
+                product / comp * TARGET_MEAN / mean
+            }
+        }
+    }
+
+    /**
      * Exposición automática propia (y medición en vivo con exposición
      * parcialmente manual). Según el modo, lleva la media del verde del RAW a
      * [TARGET_MEAN] o el 0,1 % más brillante a [HIGHLIGHT_MARGIN_EV] de la
@@ -283,7 +309,14 @@ class CameraController(private val context: Context) {
     private fun updateLiveMetering(stats: RawStats) {
         val s = settings
         val l = lens ?: return
-        if (s.exposureFullyManual) return
+        if (s.exposureFullyManual) {
+            // En manual no se cambia nada: solo se informa de la desviación.
+            val product = frameProducts[stats.timestamp] ?: lastFrameProduct ?: return
+            val needed = neededProduct(l, stats, s, product, comp = 1.0)
+            onMeter?.invoke(log2(s.exposureNs.toDouble() * s.iso / needed))
+            return
+        }
+        onMeter?.invoke(null)
         if (s.exposureFullyAuto && !ownAeReady) {
             // Primer análisis: a partir de aquí manda la medición propia, desde lo que dio el AE.
             ownAeReady = true
@@ -294,17 +327,7 @@ class CameraController(private val context: Context) {
         val stepEv = l.chars.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
         val comp = 2.0.pow(s.evSteps * stepEv)
         val product = frameProducts[stats.timestamp] ?: lastFrameProduct ?: return
-        // Exposición × ISO "neutra" (sin compensación) que pide la medición.
-        val headroom = stats.headroomEv
-        val needed = when {
-            s.meteringMode == MeteringMode.HIGHLIGHTS && stats.clippedFraction > 0.0005f -> product / 2.0 / comp
-            s.meteringMode == MeteringMode.HIGHLIGHTS && headroom != null ->
-                product * 2.0.pow(headroom - HIGHLIGHT_MARGIN_EV) / comp
-            else -> {
-                val mean = meteringMean(l, stats, s.meteringMode).coerceAtLeast(0.002f)
-                product / comp * TARGET_MEAN / mean
-            }
-        }
+        val needed = neededProduct(l, stats, s, product, comp)
         val current = metering.exposureNs.toDouble() * metering.iso
         val diffEv = log2(needed / current)
         if (kotlin.math.abs(diffEv) < 0.1) return
@@ -665,23 +688,124 @@ class CameraController(private val context: Context) {
         else -> ExifInterface.ORIENTATION_NORMAL
     }
 
-    /** Dispara una o varias tomas (horquillado) y guarda los DNG. */
-    @OptIn(ExperimentalCoroutinesApi::class)
+    /**
+     * Dispara una serie y guarda los DNG: una toma, un horquillado, una
+     * ráfaga de tomas iguales o un dark frame. Las series largas se lanzan en
+     * bloques que caben en el lector RAW.
+     */
     suspend fun capture(
         deviceDegrees: Int,
-        bracket: Bracket?,
+        series: Series,
         meta: PhotoMeta,
         location: Location?,
-        onExposureStarted: () -> Unit = {},
+        onShotStarted: (index: Int, total: Int, exposureNs: Long) -> Unit = { _, _, _ -> },
         onSaved: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): CaptureOutcome {
         val l = lens ?: throw IllegalStateException("cámara cerrada")
+        if (still != null) throw IllegalStateException("ya hay un disparo en curso")
+
+        val shots = shotsFor(series)
+        val now = Date()
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(now)
+        val millis = SimpleDateFormat("SSS", Locale.ROOT).format(now)
+        val folder = when (series.kind) {
+            SeriesKind.BRACKET -> "Serie_$stamp"
+            SeriesKind.STACK -> "Rafaga_$stamp"
+            SeriesKind.DARK -> series.folder
+            SeriesKind.SINGLE -> null
+        }
+        val baseName = when (series.kind) {
+            SeriesKind.SINGLE -> "RAWcam_${stamp}_$millis"
+            SeriesKind.DARK -> series.baseName ?: "RAWcam_${stamp}_$millis"
+            else -> "RAWcam_$stamp"
+        }
+        val names = mutableListOf<String>()
+        val uris = mutableListOf<android.net.Uri>()
+        var base: Shot? = null
+        val rotation = captureRotation(l, deviceDegrees)
+
+        for (start in shots.indices step CAPTURE_CHUNK) {
+            val chunk = shots.subList(start, minOf(shots.size, start + CAPTURE_CHUNK))
+            captureChunk(l, chunk, start, shots.size, onShotStarted) { local, image, result ->
+                val i = start + local
+                val shot = shots[i]
+                if (i == 0) {
+                    base = Shot(
+                        result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: shot.exposureNs,
+                        result.get(CaptureResult.SENSOR_SENSITIVITY) ?: shot.iso,
+                        0.0,
+                    )
+                }
+                val name = when (series.kind) {
+                    SeriesKind.SINGLE -> "$baseName.dng"
+                    SeriesKind.BRACKET -> "${baseName}_${i + 1}_${evTag(shot.evOffset)}.dng"
+                    SeriesKind.STACK -> "${baseName}_${i + 1}.dng"
+                    SeriesKind.DARK -> "${baseName}_dark.dng"
+                }
+                val tags = buildList {
+                    addAll(meta.tags)
+                    when (series.kind) {
+                        SeriesKind.BRACKET -> {
+                            add("RAWcam|horquillado|$stamp")
+                            add("RAWcam|horquillado|EV ${evTag(shot.evOffset)}")
+                        }
+                        SeriesKind.STACK -> add("RAWcam|ráfaga|$stamp")
+                        SeriesKind.DARK -> add("RAWcam|dark frame|$baseName")
+                        SeriesKind.SINGLE -> Unit
+                    }
+                }
+                val xmp = buildXmp(meta.copy(tags = tags))
+                val forDng = resultFor(result)
+                withContext(Dispatchers.IO) {
+                    DngCreator(l.chars, forDng).use { dng ->
+                        dng.setOrientation(exifOrientation(rotation))
+                        dng.setDescription("RAWcam ${l.focalMm?.let { "$it mm" } ?: l.label}")
+                        if (location != null) dng.setLocation(location)
+                        val saved = saveDngIn(context, folder, name, patch = { fd -> appendXmpToTiff(fd, xmp) }) { out ->
+                            dng.writeImage(out, image)
+                        }
+                        uris += saved.uri
+                    }
+                }
+                names += name
+                onSaved(i + 1, shots.size)
+            }
+        }
+        return CaptureOutcome(names, uris, folder, baseName, base)
+    }
+
+    /** Tomas de la serie, con exposición fija salvo en la toma suelta. */
+    private fun shotsFor(series: Series): List<Shot> = when (series.kind) {
+        SeriesKind.SINGLE -> listOf(Shot(null, null, 0.0))
+        SeriesKind.BRACKET -> bracketShots(series.count, series.stepEv)
+        SeriesKind.STACK -> {
+            // Todas iguales: se fija la exposición actual para toda la ráfaga.
+            val (e, iso) = currentExposure()
+            List(series.count.coerceAtLeast(1)) { Shot(e, iso, 0.0) }
+        }
+        SeriesKind.DARK -> listOf(series.fixed ?: throw IllegalStateException("dark frame sin exposición"))
+    }
+
+    /** Exposición que se aplicaría ahora a una foto (la del AE del Pixel antes de la medición propia). */
+    private fun currentExposure(): Pair<Long, Int> =
+        if (settings.exposureFullyAuto && !ownAeReady) metering.exposureNs to metering.iso else resolveExposure()
+
+    /**
+     * Lanza un bloque de tomas y, según llegan, las pasa a [handle] en orden.
+     * El bloque no puede superar lo que el lector RAW retiene a la vez.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun captureChunk(
+        l: Lens,
+        shots: List<Shot>,
+        firstIndex: Int,
+        total: Int,
+        onShotStarted: (index: Int, total: Int, exposureNs: Long) -> Unit,
+        handle: suspend (local: Int, image: Image, result: TotalCaptureResult) -> Unit,
+    ) {
         val dev = device ?: throw IllegalStateException("cámara cerrada")
         val ses = session ?: throw IllegalStateException("cámara cerrada")
         val reader = rawReader ?: throw IllegalStateException("cámara cerrada")
-        if (still != null) throw IllegalStateException("ya hay un disparo en curso")
-
-        val shots = bracket?.let { bracketShots(it) } ?: listOf(Shot(null, null, 0.0))
         val job = StillJob(shots.size)
         still = job
 
@@ -722,7 +846,8 @@ class CameraController(private val context: Context) {
                     for (c in job.candidates) c.close()
                     job.candidates.clear()
                 }
-                if (i == 0) onExposureStarted()
+                val exposure = r.get(CaptureRequest.SENSOR_EXPOSURE_TIME) ?: expectedExposureNs()
+                onShotStarted(firstIndex + i, total, exposure)
             }
 
             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
@@ -738,11 +863,6 @@ class CameraController(private val context: Context) {
 
         val totalExposureMs = shots.sumOf { (it.exposureNs ?: expectedExposureNs()) / 1_000_000 }
         val timeoutMs = totalExposureMs + 15_000L * shots.size
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-        val millis = SimpleDateFormat("SSS", Locale.ROOT).format(Date())
-        val folder = if (shots.size > 1) "Serie_$stamp" else null
-        val names = mutableListOf<String>()
-        val uris = mutableListOf<android.net.Uri>()
         try {
             if (requests.size == 1) {
                 ses.capture(requests[0], callback, thread.handler)
@@ -750,45 +870,17 @@ class CameraController(private val context: Context) {
                 ses.captureBurst(requests, callback, thread.handler)
             }
             withTimeout(timeoutMs) {
-                for ((i, shot) in shots.withIndex()) {
+                for (i in shots.indices) {
                     val result = job.results[i].await()
                     val image = job.images[i].await()
                     try {
-                        val name = if (folder == null) {
-                            "RAWcam_${stamp}_$millis.dng"
-                        } else {
-                            "RAWcam_${stamp}_${i + 1}_${evTag(shot.evOffset)}.dng"
-                        }
-                        val tags = buildList {
-                            addAll(meta.tags)
-                            if (folder != null) {
-                                add("RAWcam|horquillado|$stamp")
-                                add("RAWcam|horquillado|EV ${evTag(shot.evOffset)}")
-                            }
-                        }
-                        val xmp = buildXmp(meta.copy(tags = tags))
-                        val forDng = resultFor(result)
-                        val rotation = captureRotation(l, deviceDegrees)
-                        withContext(Dispatchers.IO) {
-                            DngCreator(l.chars, forDng).use { dng ->
-                                dng.setOrientation(exifOrientation(rotation))
-                                dng.setDescription("RAWcam ${l.focalMm?.let { "$it mm" } ?: l.label}")
-                                if (location != null) dng.setLocation(location)
-                                val saved = saveDngIn(context, folder, name, patch = { fd -> appendXmpToTiff(fd, xmp) }) { out ->
-                                    dng.writeImage(out, image)
-                                }
-                                uris += saved.uri
-                            }
-                        }
-                        names += name
-                        onSaved(i + 1, shots.size)
+                        handle(i, image, result)
                     } finally {
                         job.consumed.add(image)
                         image.close()
                     }
                 }
             }
-            return CaptureOutcome(names, uris, folder)
         } finally {
             thread.handler.post {
                 // Lo que quede sin usar (por error o tiempo agotado) se libera.
@@ -813,19 +905,15 @@ class CameraController(private val context: Context) {
      * pedidos (0, −1, +1, −2, +2…). Se varía la velocidad; si llega a su
      * límite, el resto se pasa al ISO.
      */
-    private fun bracketShots(b: Bracket): List<Shot> {
+    private fun bracketShots(count: Int, stepEv: Double): List<Shot> {
         val l = lens
-        val (e0, i0) = if (settings.exposureFullyAuto && !ownAeReady) {
-            metering.exposureNs to metering.iso
-        } else {
-            resolveExposure()
-        }
+        val (e0, i0) = currentExposure()
         val expRange = l?.exposureRange
         val isoRange = l?.isoRange
-        val half = b.count / 2
+        val half = count / 2
         val offsets = listOf(0) + (1..half).flatMap { listOf(-it, it) }
         return offsets.map { k ->
-            val ev = k * b.stepEv
+            val ev = k * stepEv
             val product = e0.toDouble() * i0 * 2.0.pow(ev)
             var exposure = e0 * 2.0.pow(ev)
             if (expRange != null) exposure = exposure.coerceIn(expRange.lower.toDouble(), expRange.upper.toDouble())
@@ -836,14 +924,37 @@ class CameraController(private val context: Context) {
     }
 }
 
-/** Horquillado: número de tomas (3, 5 o 7) y paso en EV. */
-data class Bracket(val count: Int, val stepEv: Double)
+/** Qué se dispara. */
+enum class SeriesKind { SINGLE, BRACKET, STACK, DARK }
+
+/**
+ * Una serie: una toma, horquillado ([count] tomas con paso [stepEv]),
+ * ráfaga de [count] tomas iguales o dark frame con la exposición [fixed],
+ * guardado en [folder] junto a la foto [baseName].
+ */
+data class Series(
+    val kind: SeriesKind,
+    val count: Int = 1,
+    val stepEv: Double = 0.0,
+    val fixed: Shot? = null,
+    val folder: String? = null,
+    val baseName: String? = null,
+)
 
 /** Una toma: exposición e ISO fijos, o nulos para usar los del ajuste actual. */
 data class Shot(val exposureNs: Long?, val iso: Int?, val evOffset: Double)
 
-/** Ficheros guardados y, en una serie, su carpeta. */
-data class CaptureOutcome(val files: List<String>, val uris: List<android.net.Uri>, val folder: String?)
+/**
+ * Ficheros guardados; en una serie, su carpeta. [baseName] y [base] (la
+ * exposición aplicada en la primera toma) sirven para el dark frame.
+ */
+data class CaptureOutcome(
+    val files: List<String>,
+    val uris: List<android.net.Uri>,
+    val folder: String?,
+    val baseName: String,
+    val base: Shot?,
+)
 
 /** "0EV", "-1EV", "+0,7EV": para nombres de fichero y etiquetas. */
 fun evTag(ev: Double): String {

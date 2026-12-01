@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.ContentUris
 import android.provider.MediaStore
 import android.util.Size
+import com.jimenezgarciaca.rawcam.ui.DarkPending
+import java.util.Locale
 import androidx.compose.ui.graphics.asImageBitmap
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -35,7 +37,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.jimenezgarciaca.rawcam.camera.Bracket
+import com.jimenezgarciaca.rawcam.camera.Series
+import com.jimenezgarciaca.rawcam.camera.SeriesKind
+import com.jimenezgarciaca.rawcam.camera.Shot
 import com.jimenezgarciaca.rawcam.camera.CameraController
 import com.jimenezgarciaca.rawcam.camera.PhotoMeta
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
@@ -59,6 +63,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -129,6 +135,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onBracket = { n: Int, thirds: Int ->
                 state.bracketCount = n
                 state.bracketStepThirds = thirds
+                if (n >= 3) state.stackCount = 0
                 prefs.save(state)
             },
             onAuthor = { a: String -> state.author = a; prefs.save(state) },
@@ -139,6 +146,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onShutterHold = ::shutterHold,
             onShutterRelease = ::shutterRelease,
             onCropFrame = { f: String -> state.cropFrame = f; prefs.save(state) },
+            onStack = { n: Int ->
+                // Horquillado y ráfaga se excluyen: una serie cada vez.
+                state.stackCount = n
+                if (n > 0) state.bracketCount = 0
+                prefs.save(state)
+            },
+            onDarkFrame = { v: Boolean -> state.darkFrame = v; prefs.save(state) },
+            onSkipDark = { state.darkPending = null },
+            onNightMode = ::setNightMode,
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
         )
     }
@@ -158,6 +174,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         prefs.load(state)
         controller = CameraController(applicationContext)
         controller.onStats = { st -> runOnUiThread { state.stats = st } }
+        controller.onMeter = { ev ->
+            runOnUiThread {
+                // Se redondea a décimas para no recomponer por cambios invisibles.
+                val rounded = ev?.let { Math.round(it * 10) / 10.0 }
+                if (state.meterEv != rounded) state.meterEv = rounded
+            }
+        }
         controller.onReadout = { r ->
             runOnUiThread {
                 state.readout = r
@@ -178,6 +201,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         state.hasPermission = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
+        applyNightMode()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 CameraScreen(state, preview, actions)
@@ -492,6 +516,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (id == state.lensId) return
         // Con otro objetivo la medición empieza de nuevo: se suelta el AE-L.
         if (state.settings.aeLocked) changeSettings(state.settings.copy(aeLocked = false))
+        // Un dark frame solo vale para el mismo sensor.
+        state.darkPending = null
         state.lensId = id
         state.readout = null
         prefs.save(state)
@@ -586,18 +612,32 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         // La lupa solo es para enfocar: al disparar, el visor vuelve a la imagen completa.
         if (state.magnify > 1) applyMagnify(1, 0.5f, 0.5f)
+        val dark = state.darkPending
         shootJob = scope.launch {
             try {
-                for (i in state.timerSeconds downTo 1) {
-                    state.countdown = i
-                    delay(1000)
+                if (dark != null) {
+                    shootDark(dark)
+                    return@launch
+                }
+                if (state.timerSeconds == TIMER_STILL) {
+                    state.busyMessage = "Esperando a que el móvil esté quieto…"
+                    if (!waitUntilStill()) state.message = "El móvil no se ha quedado quieto: disparo igualmente"
+                } else {
+                    for (i in state.timerSeconds downTo 1) {
+                        state.countdown = i
+                        delay(1000)
+                    }
                 }
                 state.countdown = 0
-                val exposure = controller.expectedExposureNs()
-                val bracket = if (state.bracketCount >= 3) Bracket(state.bracketCount, state.bracketStepThirds / 3.0) else null
-                state.busyMessage = when {
-                    bracket != null -> "Horquillado de ${bracket.count}…"
-                    exposure >= 500_000_000L -> "Exponiendo ${shutterLabel(exposure)}…"
+                val series = when {
+                    state.bracketCount >= 3 ->
+                        Series(SeriesKind.BRACKET, count = state.bracketCount, stepEv = state.bracketStepThirds / 3.0)
+                    state.stackCount >= 2 -> Series(SeriesKind.STACK, count = state.stackCount)
+                    else -> Series(SeriesKind.SINGLE)
+                }
+                state.busyMessage = when (series.kind) {
+                    SeriesKind.BRACKET -> "Horquillado de ${series.count}…"
+                    SeriesKind.STACK -> "Ráfaga de ${series.count}…"
                     else -> "Guardando…"
                 }
                 val lens = state.lens
@@ -610,16 +650,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 val location = currentLocation()
                 val outcome = controller.capture(
                     deviceDegrees,
-                    bracket,
+                    series,
                     PhotoMeta(tags, state.author),
                     location,
-                    onExposureStarted = {
-                        // Hilo de cámara: sonido y destello al empezar la exposición,
-                        // y la miniatura con lo que muestra el visor en ese momento.
-                        if (!state.silent) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
+                    onShotStarted = { i, total, exposureNs ->
+                        // Hilo de cámara: sonido, destello y miniatura al empezar la primera toma.
+                        if (i == 0 && !state.silent) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
                         runOnUiThread {
-                            flashViewfinder()
-                            preview.snapshot { bmp -> state.lastThumb = bmp.asImageBitmap() }
+                            if (i == 0) {
+                                flashViewfinder()
+                                preview.snapshot { bmp -> state.lastThumb = bmp.asImageBitmap() }
+                            }
+                            startExposureCountdown(i, total, exposureNs)
                         }
                     },
                     onSaved = { done, total ->
@@ -633,15 +675,115 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 } else {
                     "Guardado: ${outcome.files.firstOrNull()}$gpsNote"
                 }
+                // Dark frame: se pide tapar el objetivo y se hace con el siguiente disparo.
+                val base = outcome.base
+                if (state.darkFrame && base?.exposureNs != null && base.iso != null) {
+                    state.darkPending = DarkPending(base.exposureNs, base.iso, outcome.folder, outcome.baseName, state.lensId)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 state.message = "Error al capturar: ${e.message}"
             } finally {
+                countdownJob?.cancel()
                 state.countdown = 0
                 state.busyMessage = null
                 after?.invoke()
             }
+        }
+    }
+
+    /** Dark frame: misma exposición e ISO que la foto, con el objetivo tapado. */
+    private suspend fun shootDark(dark: DarkPending) {
+        if (dark.lensId != state.lensId) {
+            state.darkPending = null
+            state.message = "Dark frame cancelado: ha cambiado el objetivo"
+            return
+        }
+        state.busyMessage = "Dark frame…"
+        val outcome = controller.capture(
+            deviceDegrees,
+            Series(
+                SeriesKind.DARK,
+                fixed = Shot(dark.exposureNs, dark.iso, 0.0),
+                folder = dark.folder,
+                baseName = dark.baseName,
+            ),
+            PhotoMeta(listOf("RAWcam"), state.author),
+            null,
+            onShotStarted = { i, total, exposureNs ->
+                if (!state.silent) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
+                runOnUiThread { startExposureCountdown(i, total, exposureNs) }
+            },
+        )
+        state.darkPending = null
+        state.message = "Dark frame guardado: ${outcome.files.firstOrNull()}"
+    }
+
+    private var countdownJob: Job? = null
+
+    /** Cuenta atrás de la toma en curso si dura 1 s o más; en series, con el número de toma. */
+    private fun startExposureCountdown(index: Int, total: Int, exposureNs: Long) {
+        countdownJob?.cancel()
+        val prefix = if (total > 1) "Toma ${index + 1} de $total" else "Exponiendo"
+        if (exposureNs < 1_000_000_000L) {
+            if (total > 1) state.busyMessage = "$prefix…"
+            return
+        }
+        val end = SystemClock.elapsedRealtime() + exposureNs / 1_000_000
+        countdownJob = scope.launch {
+            while (true) {
+                val left = end - SystemClock.elapsedRealtime()
+                if (left <= 0) break
+                state.busyMessage = "$prefix · quedan " + String.format(Locale.ROOT, "%.1f", left / 1000.0).replace('.', ',') + " s"
+                delay(100)
+            }
+            state.busyMessage = if (total > 1) "$prefix · guardando…" else "Guardando…"
+        }
+    }
+
+    /**
+     * Espera a que el giroscopio no detecte movimiento durante medio segundo.
+     * Devuelve falso si a los 15 s sigue moviéndose.
+     */
+    private suspend fun waitUntilStill(): Boolean {
+        val gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) ?: return false
+        return withTimeoutOrNull(15_000L) {
+            suspendCancellableCoroutine { cont ->
+                var stillSince = 0L
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(e: SensorEvent) {
+                        val w = kotlin.math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
+                        val now = SystemClock.elapsedRealtime()
+                        if (w > STILL_RAD_PER_S) {
+                            stillSince = 0L
+                        } else if (stillSince == 0L) {
+                            stillSince = now
+                        } else if (now - stillSince >= STILL_MS && cont.isActive) {
+                            sensorManager.unregisterListener(this)
+                            cont.resume(true) {}
+                        }
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+                }
+                sensorManager.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_GAME)
+                cont.invokeOnCancellation { sensorManager.unregisterListener(listener) }
+            }
+        } ?: false
+    }
+
+    /** Modo nocturno: interfaz y visor en rojo y el brillo de la pantalla al mínimo útil. */
+    private fun setNightMode(on: Boolean) {
+        state.nightMode = on
+        prefs.save(state)
+        applyNightMode()
+    }
+
+    private fun applyNightMode() {
+        preview.setNight(state.nightMode)
+        window.attributes = window.attributes.apply {
+            screenBrightness = if (state.nightMode) 0.05f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         }
     }
 
@@ -682,3 +824,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
 }
+
+/** Temporizador especial: disparar cuando el móvil esté quieto. */
+const val TIMER_STILL = -1
+
+/** Giro por debajo del cual se considera quieto (rad/s) y durante cuánto tiempo. */
+private const val STILL_RAD_PER_S = 0.03f
+private const val STILL_MS = 500L

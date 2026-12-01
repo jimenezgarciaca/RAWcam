@@ -81,6 +81,21 @@ class CameraUiState {
     /** Marco de recorte sobre el visor: "" (ninguno), "3:2", "1:1" o "16:9". */
     var cropFrame by mutableStateOf("")
 
+    /** Ráfaga de tomas iguales para apilar: 0 (desactivada), 4, 8 o 16. */
+    var stackCount by mutableStateOf(0)
+
+    /** Pedir un dark frame tras cada disparo. */
+    var darkFrame by mutableStateOf(false)
+
+    /** Dark frame pendiente: se hará con el próximo disparo, con el objetivo tapado. */
+    var darkPending by mutableStateOf<DarkPending?>(null)
+
+    /** Modo nocturno: interfaz y visor en rojo atenuado. */
+    var nightMode by mutableStateOf(false)
+
+    /** Exposímetro en manual: EV de diferencia con lo medido; nulo si no está todo en manual. */
+    var meterEv by mutableStateOf<Double?>(null)
+
     /** Disparador mantenido: enfoque y exposición bloqueados hasta soltar. */
     var halfPressed by mutableStateOf(false)
 
@@ -114,6 +129,9 @@ class Prefs(context: Context) {
         state.author = sp.getString("author", "") ?: ""
         state.saveLocation = sp.getBoolean("saveLocation", false)
         state.cropFrame = sp.getString("cropFrame", "") ?: ""
+        state.stackCount = sp.getInt("stackCount", 0)
+        state.darkFrame = sp.getBoolean("darkFrame", false)
+        state.nightMode = sp.getBoolean("nightMode", false)
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
             .getOrDefault(PeakingMode.MANUAL)
         val d = ShotSettings()
@@ -147,6 +165,9 @@ class Prefs(context: Context) {
             .putString("author", state.author)
             .putBoolean("saveLocation", state.saveLocation)
             .putString("cropFrame", state.cropFrame)
+            .putInt("stackCount", state.stackCount)
+            .putBoolean("darkFrame", state.darkFrame)
+            .putBoolean("nightMode", state.nightMode)
             .putString("metering", s.meteringMode.name)
             .putInt("autoIsoMax", s.autoIsoMax)
             .putLong("minShutterNs", s.minShutterNs)
@@ -161,3 +182,12 @@ class Prefs(context: Context) {
             .apply()
     }
 }
+
+/** Dark frame por hacer: exposición e ISO de la foto, dónde guardarlo y con qué objetivo. */
+data class DarkPending(
+    val exposureNs: Long,
+    val iso: Int,
+    val folder: String?,
+    val baseName: String,
+    val lensId: String?,
+)

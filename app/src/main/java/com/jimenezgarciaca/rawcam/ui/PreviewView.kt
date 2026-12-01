@@ -65,6 +65,12 @@ class PreviewView(
         requestRender()
     }
 
+    /** Modo nocturno: el visor en rojo atenuado. */
+    fun setNight(on: Boolean) {
+        renderer.night = on
+        requestRender()
+    }
+
     /**
      * Lupa sin recorte en el sensor: amplía la imagen del visor [zoom] veces
      * alrededor de (u, v), en coordenadas 0-1 del visor tal como se ve.
@@ -115,6 +121,8 @@ class PreviewView(
         private var uTexMatrix = 0
         private var uTexture = 0
         private var uPeaking = 0
+        private var uNight = 0
+        @Volatile var night = false
         private var uTexel = 0
         private var textureId = 0
         private var surfaceTexture: SurfaceTexture? = null
@@ -141,6 +149,7 @@ class PreviewView(
             uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix")
             uTexture = GLES20.glGetUniformLocation(program, "uTexture")
             uPeaking = GLES20.glGetUniformLocation(program, "uPeaking")
+            uNight = GLES20.glGetUniformLocation(program, "uNight")
             uTexel = GLES20.glGetUniformLocation(program, "uTexel")
 
             val texture = SurfaceTexture(textureId)
@@ -211,6 +220,7 @@ class PreviewView(
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
             GLES20.glUniform1i(uTexture, 0)
             GLES20.glUniform1f(uPeaking, if (peak) 1f else 0f)
+            GLES20.glUniform1f(uNight, if (night) 1f else 0f)
             GLES20.glUniform2f(uTexel, texelX, texelY)
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -273,6 +283,7 @@ class PreviewView(
             varying vec2 vTexCoord;
             uniform samplerExternalOES uTexture;
             uniform float uPeaking;
+            uniform float uNight;
             uniform vec2 uTexel;
             float luma(vec2 p) {
                 return dot(texture2D(uTexture, p).rgb, vec3(0.299, 0.587, 0.114));
@@ -285,6 +296,11 @@ class PreviewView(
                     if (abs(gx) + abs(gy) > 0.22) {
                         c = vec4(0.2, 1.0, 0.3, 1.0);
                     }
+                }
+                if (uNight > 0.5) {
+                    // Modo nocturno: solo rojo, atenuado, para no perder la visión nocturna.
+                    float y = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+                    c = vec4(y * 0.7, 0.0, 0.0, 1.0);
                 }
                 gl_FragColor = c;
             }

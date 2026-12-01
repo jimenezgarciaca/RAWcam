@@ -25,6 +25,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -86,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.jimenezgarciaca.rawcam.TIMER_STILL
 import com.jimenezgarciaca.rawcam.camera.MeteringMode
 import com.jimenezgarciaca.rawcam.camera.RawAnalyzer
 import com.jimenezgarciaca.rawcam.camera.RawStats
@@ -129,6 +132,10 @@ class CameraActions(
     val onShutterHold: () -> Unit,
     val onShutterRelease: (shoot: Boolean) -> Unit,
     val onCropFrame: (String) -> Unit,
+    val onStack: (Int) -> Unit,
+    val onDarkFrame: (Boolean) -> Unit,
+    val onSkipDark: () -> Unit,
+    val onNightMode: (Boolean) -> Unit,
     val onRequestPermission: () -> Unit,
 )
 
@@ -151,7 +158,24 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
     val viewfinder = remember {
         movableContentOf<Modifier> { m -> Viewfinder(state, preview, actions, m) }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // Modo nocturno: toda la interfaz pasa a rojo atenuado (el visor lo hace en su shader).
+    val nightEffect = remember(state.nightMode) {
+        if (state.nightMode) {
+            android.graphics.RenderEffect.createColorFilterEffect(
+                android.graphics.ColorMatrixColorFilter(
+                    floatArrayOf(
+                        0.21f, 0.5f, 0.07f, 0f, 0f,
+                        0f, 0f, 0f, 0f, 0f,
+                        0f, 0f, 0f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            ).asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black).graphicsLayer { renderEffect = nightEffect }) {
         if (landscape) {
             // Horizontal: visor a la izquierda, controles en medio, disparador en el borde.
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -285,14 +309,21 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
             )
         }
         // Horquillado activo: se avisa arriba a la izquierda, para no llevarse sorpresas.
-        if (state.bracketCount >= 3 && state.hasPermission) {
-            val step = when (state.bracketStepThirds) {
-                2 -> "0,7"
-                6 -> "2"
-                else -> "1"
+        val seriesChip = when {
+            state.bracketCount >= 3 -> {
+                val step = when (state.bracketStepThirds) {
+                    2 -> "0,7"
+                    6 -> "2"
+                    else -> "1"
+                }
+                "HORQ. ${state.bracketCount} × $step EV"
             }
+            state.stackCount >= 2 -> "RÁFAGA × ${state.stackCount}"
+            else -> null
+        }?.let { if (state.darkFrame) "$it + DARK" else it } ?: if (state.darkFrame) "DARK" else null
+        if (seriesChip != null && state.hasPermission) {
             Text(
-                "HORQ. ${state.bracketCount} × $step EV",
+                seriesChip,
                 color = Amber,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -303,6 +334,28 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                     .background(Color(0x99000000))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )
+        }
+        // Dark frame pendiente: se pide tapar el objetivo; el siguiente disparo lo hace.
+        state.darkPending?.let { dark ->
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xE6000000))
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Dark frame", color = Amber, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Tapa el objetivo y dispara. Misma exposición: ${shutterLabel(dark.exposureNs)}, ISO ${dark.iso}.",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Pill("Omitir", selected = false, onClick = actions.onSkipDark)
+            }
         }
         // Selector de objetivo dentro del visor, abajo en el centro.
         if (state.hasPermission) {
@@ -595,6 +648,8 @@ private class ValueItem(
     val button: String,
     val valueColor: Color,
     val labelColor: Color,
+    /** Exposímetro (solo en el EV con todo manual): EV de diferencia con lo medido. */
+    val meter: Double? = null,
 )
 
 private fun valueItems(state: CameraUiState): List<ValueItem> {
@@ -627,11 +682,18 @@ private fun valueItems(state: CameraUiState): List<ValueItem> {
     return listOf(
         ValueItem(
             Panel.EV,
-            evLabel(s.evSteps, stepEv),
+            // Con todo en manual, la compensación no se usa: aquí va el exposímetro.
+            if (s.exposureFullyManual) meterLabel(state.meterEv) else evLabel(s.evSteps, stepEv),
+            if (s.exposureFullyManual) "MEDIDOR" else "EV",
             "EV",
-            "EV",
-            if (s.exposureFullyManual) Dim else Color.White,
+            when {
+                !s.exposureFullyManual -> Color.White
+                state.meterEv == null -> Dim
+                kotlin.math.abs(state.meterEv!!) >= 1.0 -> Amber
+                else -> Color.White
+            },
             Dim,
+            meter = if (s.exposureFullyManual) state.meterEv else null,
         ),
         ValueItem(
             Panel.SHUTTER,
@@ -760,10 +822,39 @@ private fun ValuesOverlay(state: CameraUiState, modifier: Modifier) {
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                 )
-                Text(item.label, color = item.labelColor, fontSize = 9.sp, letterSpacing = 0.5.sp, maxLines = 1)
+                if (item.meter != null) {
+                    MeterScale(item.meter, Modifier.width(56.dp).height(9.dp))
+                } else {
+                    Text(item.label, color = item.labelColor, fontSize = 9.sp, letterSpacing = 0.5.sp, maxLines = 1)
+                }
             }
         }
     }
+}
+
+/** Escala del exposímetro de −3 a +3 EV, con marcas por paso y la aguja en ámbar. */
+@Composable
+private fun MeterScale(ev: Double, modifier: Modifier) {
+    Canvas(modifier) {
+        val mid = size.width / 2f
+        val perEv = size.width / 6.5f
+        for (k in -3..3) {
+            val x = mid + k * perEv
+            val h = if (k == 0) size.height else size.height * 0.55f
+            drawLine(Color(0xAAFFFFFF), Offset(x, size.height - h), Offset(x, size.height), 1.dp.toPx())
+        }
+        val x = mid + ev.coerceIn(-3.3, 3.3).toFloat() * perEv
+        drawLine(Amber, Offset(x, 0f), Offset(x, size.height), 2.5.dp.toPx())
+    }
+}
+
+/** Texto del exposímetro: "0", "+0,7", "−1,3"; fuera de escala, "> +3" o "< −3". */
+private fun meterLabel(ev: Double?): String = when {
+    ev == null -> "—"
+    ev > 3.0 -> "> +3"
+    ev < -3.0 -> "< −3"
+    kotlin.math.abs(ev) < 0.15 -> "0"
+    else -> (if (ev > 0) "+" else "−") + String.format(Locale.ROOT, "%.1f", kotlin.math.abs(ev)).replace('.', ',')
 }
 
 @Composable
@@ -1398,9 +1489,22 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
 
             SectionTitle("Disparo")
             ChoiceRow("Temporizador") {
-                for (t in listOf(0, 2, 10)) {
-                    Pill(if (t == 0) "No" else "$t s", selected = state.timerSeconds == t) { actions.onTimer(t) }
+                for (t in listOf(0, 2, 10, TIMER_STILL)) {
+                    val label = when (t) {
+                        0 -> "No"
+                        TIMER_STILL -> "Al estar quieto"
+                        else -> "$t s"
+                    }
+                    Pill(label, selected = state.timerSeconds == t) { actions.onTimer(t) }
                 }
+            }
+            if (state.timerSeconds == TIMER_STILL) {
+                Text(
+                    "Dispara cuando el giroscopio deja de detectar movimiento durante medio segundo (como mucho, espera 15 s).",
+                    color = Dim,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
             }
             ChoiceRow("Horquillado") {
                 for (n in listOf(0, 3, 5, 7)) {
@@ -1417,6 +1521,28 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                         }
                     }
                 }
+            }
+            ChoiceRow("Ráfaga para apilar") {
+                for (n in listOf(0, 4, 8, 16)) {
+                    Pill(if (n == 0) "No" else "$n tomas", selected = state.stackCount == n) { actions.onStack(n) }
+                }
+            }
+            if (state.stackCount > 0) {
+                Text(
+                    "Tomas iguales, con la exposición fija, para promediarlas fuera (Siril, Sequator) y reducir el ruido. Con trípode.",
+                    color = Dim,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+            SwitchRow("Dark frame tras el disparo", state.darkFrame, actions.onDarkFrame)
+            if (state.darkFrame) {
+                Text(
+                    "Después de cada foto o serie, la app pide tapar el objetivo y hace una toma con la misma exposición, para restar los píxeles calientes fuera (Siril; darktable no lo hace).",
+                    color = Dim,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
             }
             SwitchRow("Disparo silencioso", state.silent, actions.onSilent)
 
@@ -1440,6 +1566,7 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                     Pill(if (f.isEmpty()) "No" else f, selected = state.cropFrame == f) { actions.onCropFrame(f) }
                 }
             }
+            SwitchRow("Modo nocturno (rojo)", state.nightMode, actions.onNightMode)
             SwitchRow("Rejilla", state.showGrid, actions.onGrid)
             SwitchRow("Nivel", state.showLevel, actions.onLevel)
             SwitchRow("Aviso de quemado (RAW)", state.showClipping, actions.onClipping)
