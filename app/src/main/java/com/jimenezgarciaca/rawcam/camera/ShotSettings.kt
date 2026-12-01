@@ -30,18 +30,30 @@ data class ShotSettings(
 }
 
 /** Cómo se mide la exposición automática sobre el RAW. */
-enum class MeteringMode(val label: String) {
+enum class MeteringMode(val label: String, val help: String) {
     /** Media de toda la imagen. */
-    AVERAGE("Media"),
+    AVERAGE(
+        "Media",
+        "Promedia toda la imagen. Va bien con luz pareja; con mucho cielo o un fondo claro, el sujeto sale oscuro.",
+    ),
 
     /** Media con más peso en el centro. */
-    CENTER("Centro"),
+    CENTER(
+        "Centro",
+        "Promedia la imagen dando más peso al centro y poco a los bordes. Para retratos y sujetos centrados.",
+    ),
 
     /** Zona pequeña alrededor del punto de enfoque (el centro si no se ha elegido). */
-    SPOT("Puntual"),
+    SPOT(
+        "Puntual",
+        "Mide solo una zona pequeña alrededor del punto de enfoque: tócalo en el visor para moverlo. Para contraluces o un sujeto con un fondo muy distinto.",
+    ),
 
     /** Lleva las luces cerca de la saturación: un ETTR continuo. */
-    HIGHLIGHTS("Luces"),
+    HIGHLIGHTS(
+        "Luces",
+        "Expone para que lo más brillante quede a 0,5 EV de quemarse: aprovecha al máximo el RAW. La foto sale oscura y se levanta en darktable.",
+    ),
 }
 
 /** Última exposición medida por el AE. */

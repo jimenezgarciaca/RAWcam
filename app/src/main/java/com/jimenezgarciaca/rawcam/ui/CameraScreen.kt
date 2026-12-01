@@ -640,40 +640,71 @@ private fun CameraUiState.togglePanel(p: Panel) {
 /** Botones de parámetro, ETTR y AE-L: en columna (horizontal) o en fila (vertical). */
 @Composable
 private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier: Modifier, vertical: Boolean) {
-    val buttons: List<Triple<String, Boolean, () -> Unit>> =
-        valueItems(state).map { item -> Triple(item.button, state.panel == item.panel, { state.togglePanel(item.panel) }) } +
-            Triple("ETTR", false, actions.onEttr) +
-            Triple("AE-L", state.settings.aeLocked, actions.onAeLock)
+    // Selectores (abren su rueda): rellenos. Acciones y bloqueos: solo contorno.
+    val selectors = valueItems(state).map { item ->
+        PanelSpec(item.button, state.panel == item.panel, ButtonKind.SELECTOR) { state.togglePanel(item.panel) }
+    }
+    val tools = listOf(
+        PanelSpec("ETTR", false, ButtonKind.ACTION, actions.onEttr),
+        PanelSpec("AE-L", state.settings.aeLocked, ButtonKind.LOCK, actions.onAeLock),
+    )
+    // Algo más de separación entre los dos grupos.
+    val gap = 6.dp
+    val groupGap = 14.dp
     if (vertical) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((text, selected, onClick) in buttons) {
-                PanelButton(text, selected, Modifier.weight(1f).fillMaxWidth().heightIn(max = 56.dp), onClick)
+        Column(modifier) {
+            for ((i, b) in (selectors + tools).withIndex()) {
+                if (i > 0) Spacer(Modifier.height(if (i == selectors.size) groupGap else gap))
+                PanelButton(b, Modifier.weight(1f).fillMaxWidth().heightIn(max = 56.dp))
             }
         }
     } else {
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((text, selected, onClick) in buttons) {
-                PanelButton(text, selected, Modifier.weight(1f).fillMaxHeight(), onClick)
+        Row(modifier) {
+            for ((i, b) in (selectors + tools).withIndex()) {
+                if (i > 0) Spacer(Modifier.width(if (i == selectors.size) groupGap else gap))
+                PanelButton(b, Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
 }
 
+private enum class ButtonKind { SELECTOR, ACTION, LOCK }
+
+private class PanelSpec(val text: String, val active: Boolean, val kind: ButtonKind, val onClick: () -> Unit)
+
+/**
+ * Botón del panel. Selector: relleno gris; abierto, borde y texto ámbar.
+ * Acción (ETTR) y bloqueo (AE-L): solo contorno; el bloqueo activo, relleno ámbar.
+ */
 @Composable
-private fun PanelButton(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun PanelButton(b: PanelSpec, modifier: Modifier) {
+    val shape = RoundedCornerShape(12.dp)
+    val (bg, border, fg) = when {
+        b.kind == ButtonKind.SELECTOR && b.active -> Triple(Color(0x33FFC107), Amber, Amber)
+        b.kind == ButtonKind.SELECTOR -> Triple(Faint, Color.Transparent, Color.White)
+        b.kind == ButtonKind.LOCK && b.active -> Triple(Amber, Amber, Color.Black)
+        else -> Triple(Color.Transparent, Color(0x99FFFFFF), Color.White)
+    }
     Box(
         modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0x33FFC107) else Faint)
-            .border(1.5.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .clip(shape)
+            .background(bg)
+            .border(1.5.dp, border, shape)
+            .clickable(onClick = b.onClick)
+            .semantics {
+                contentDescription = when (b.kind) {
+                    ButtonKind.SELECTOR -> "${b.text}: abrir su rueda"
+                    ButtonKind.ACTION -> "${b.text}: aplicar"
+                    ButtonKind.LOCK -> if (b.active) "${b.text}: activado, toca para soltar" else "${b.text}: bloquear"
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text,
-            color = if (selected) Amber else Color.White,
+            b.text,
+            color = fg,
             fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (b.active) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
         )
@@ -1314,6 +1345,8 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                     Pill(m.label, selected = s.meteringMode == m) { actions.onSettings(state.settings.copy(meteringMode = m)) }
                 }
             }
+            // Qué hace el modo elegido, en pequeño.
+            Text(s.meteringMode.help, color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
             ChoiceRow("ISO automático hasta") {
                 val options = listOf(0 to (analog?.toString() ?: "Analógico"), 1600 to "1600", 3200 to "3200", -1 to "Sin límite")
                 for ((v, label) in options) {
