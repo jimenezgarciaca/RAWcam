@@ -174,7 +174,7 @@ Descartado (30 de noviembre de 2026): modos personalizados C1-C3, porque añaden
 
 ## Release 4 — Enfoque manual, encuadre y homogeneización de la interfaz
 
-Estado (1 de diciembre de 2026): escrita en la rama `r4`, pendiente de probar.
+Estado (1 de diciembre de 2026): cerrada y unida a `main`. Probados en el Pixel 8 la lupa, el disparador mantenido y los marcos de recorte. La miniatura abre la foto con la app que Android tenga para revisar fotos y avisa de cuál es; manteniéndola pulsada se elige la app. Revisiones de seguridad y eficiencia en `docs/revision-seguridad.md` y `docs/revision-eficiencia.md`, con sus correcciones aplicadas.
 
 Decisiones de implementación:
 
@@ -192,7 +192,7 @@ Decisiones de implementación:
 
 - Marcos de recorte 3:2, 1:1 y 16:9 sobre el visor.
 
-- Miniatura de la última foto junto al disparador (a su derecha en vertical); al tocarla se abre en la galería del móvil. La app sigue sin galería propia: se delega en la del sistema. Pendiente de comprobar qué galerías abren DNG.
+- Miniatura de la última foto junto al disparador (a su derecha en vertical); al tocarla se abre en la galería del móvil y al mantenerla se elige la app. La app sigue sin galería propia: se delega en la del sistema.
 
 - Misma disposición en vertical y en horizontal (petición del 1 de diciembre de 2026): en vertical, los valores pasan a ir sobre el visor, en la franja translúcida de arriba, como en horizontal; debajo del visor quedan los botones (EV, EXP., ISO, FOCO, ETTR, AE-L) y la rueda. Antes de escribirlo, maqueta en el lienzo "RAWcam — visor" con la nueva fila inferior (miniatura, disparador, cámara frontal, ajustes).
 
