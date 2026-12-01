@@ -196,23 +196,40 @@ Decisiones de implementación:
 
 - Misma disposición en vertical y en horizontal (petición del 1 de diciembre de 2026): en vertical, los valores pasan a ir sobre el visor, en la franja translúcida de arriba, como en horizontal; debajo del visor quedan los botones (EV, EXP., ISO, FOCO, ETTR, AE-L) y la rueda. Antes de escribirlo, maqueta en el lienzo "RAWcam — visor" con la nueva fila inferior (miniatura, disparador, cámara frontal, ajustes).
 
-## Release 5 — Ráfagas, apilado y exposiciones largas
+## Release 5 — Ráfagas para apilar, dark frame y ayudas de disparo
 
-Todo con trípode. El apilado se hace fuera de la app.
+Elegidas el 1 de diciembre de 2026 tras comparar con Halide, ProShot, Expert RAW, la cámara de Lightroom y Photography Pro de Sony. Sin edición en la app: el apilado y la resta del dark frame se hacen fuera (Siril, Sequator; darktable no resta dark frames).
 
-- Ráfaga de N RAW idénticos para promediar y reducir ruido.
+- Ráfaga de N RAW idénticos para promediar fuera y reducir ruido, en su carpeta, como el horquillado.
 
-- Exposiciones largas que superan el máximo del sensor mediante una serie de disparos para apilar fuera (simula un filtro ND, estelas de luz).
+- Dark frame opcional: tras el disparo, la app pide tapar el objetivo y hace una toma con la misma exposición e ISO, guardada junto a la foto o la serie.
+
+- Exposímetro en manual: con exposición e ISO manuales, cuánto se separa la exposición de lo que mide el modo de medición, en una escala de −3 a +3 EV.
+
+- Modo nocturno de la pantalla: toda la interfaz y el visor en rojo tenue, con el brillo bajado, para no perder la visión nocturna.
+
+- Disparo cuando el móvil está quieto: opción del temporizador que espera a que el giroscopio no detecte movimiento.
+
+- Cuenta atrás durante las exposiciones largas, también en series.
+
+## Backlog (sin release asignada)
+
+- Exposiciones de más de 16 s mediante una serie de disparos para apilar fuera (simula un filtro ND, estelas de luz).
 
 - Intervalómetro: intervalo, número de disparos y duración total, con la pantalla atenuada.
 
-- Ráfaga continua mientras se mantiene el disparador, al ritmo de escritura (unos 10 DNG por segundo).
+- Ráfaga continua al ritmo de escritura (unos 10 DNG por segundo). Mantener el disparador ya es el medio recorrido: haría falta un modo de disparo "Continuo".
 
-- Dark frame opcional para restar píxeles calientes. El usuario tapa la lente cuando la app se lo pide.
+- Abrir RAWcam desde la pantalla de bloqueo o con la doble pulsación del botón de encendido (declararla como app de cámara). Con el móvil bloqueado, la miniatura no debe dar acceso a otras fotos.
 
-Si la release 0 da un ritmo de escritura bajo, este bloque se limita al intervalómetro y a ráfagas cortas.
+- Enfoque con prioridad a caras, con la detección de caras de Camera2.
 
-## Backlog (sin release asignada)
+- Bloqueo de la interfaz contra toques accidentales.
+
+- Monitor de forma de onda.
+
+- DNG comprimido sin pérdida (decidido en la release 0): reduce el tamaño a la mitad, pero obliga a escribir el DNG con otra librería.
+
 
 - Horquillado de enfoque para apilar en macro. Aporta poco fuera de macro, porque el sensor ya da mucha profundidad de campo.
 
