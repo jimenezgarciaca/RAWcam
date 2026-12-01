@@ -287,11 +287,20 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
         }
         // En horizontal, los valores van sobre el visor, arriba, y el panel
         // de la derecha queda solo con botones y rueda.
+        // Debajo de la franja (y del exposímetro, si está) van los avisos.
+        val topOverlayPad = if (state.settings.exposureFullyManual) 84.dp else 56.dp
         // Valores sobre el visor, en una franja translúcida ancha y baja: tapa poco alto de imagen.
         if (state.hasPermission) {
             BoxWithConstraints(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 8.dp)) {
                 val w = minOf(maxWidth * 0.74f, 340.dp)
-                ValuesOverlay(state, Modifier.align(Alignment.TopCenter).width(w))
+                Column(
+                    Modifier.align(Alignment.TopCenter).width(w),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ValuesOverlay(state, Modifier.fillMaxWidth())
+                    // Con todo en manual, el exposímetro debajo, a lo ancho, como en una réflex.
+                    if (state.settings.exposureFullyManual) MeterBar(state.meterEv, Modifier.fillMaxWidth().height(24.dp))
+                }
             }
         }
         if (magnified) {
@@ -302,7 +311,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = topOverlayPad)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0x99000000))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -329,7 +338,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = topOverlayPad)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0x99000000))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -371,7 +380,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontSize = 13.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = topOverlayPad)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xAA000000))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -822,29 +831,73 @@ private fun ValuesOverlay(state: CameraUiState, modifier: Modifier) {
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                 )
-                if (item.meter != null) {
-                    MeterScale(item.meter, Modifier.width(56.dp).height(9.dp))
-                } else {
-                    Text(item.label, color = item.labelColor, fontSize = 9.sp, letterSpacing = 0.5.sp, maxLines = 1)
-                }
+                Text(item.label, color = item.labelColor, fontSize = 9.sp, letterSpacing = 0.5.sp, maxLines = 1)
             }
         }
     }
 }
 
-/** Escala del exposímetro de −3 a +3 EV, con marcas por paso y la aguja en ámbar. */
+/**
+ * Exposímetro de réflex: escala de −3 a +3 EV con marcas cada tercio y
+ * números en los pasos completos; una barra ámbar desde el 0 hasta la
+ * medida y una flecha en el extremo si se sale de la escala.
+ */
 @Composable
-private fun MeterScale(ev: Double, modifier: Modifier) {
-    Canvas(modifier) {
-        val mid = size.width / 2f
-        val perEv = size.width / 6.5f
-        for (k in -3..3) {
-            val x = mid + k * perEv
-            val h = if (k == 0) size.height else size.height * 0.55f
-            drawLine(Color(0xAAFFFFFF), Offset(x, size.height - h), Offset(x, size.height), 1.dp.toPx())
+private fun MeterBar(ev: Double?, modifier: Modifier) {
+    val textMeasurer = rememberTextMeasurer()
+    Canvas(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0x80000000)),
+    ) {
+        val pad = 14.dp.toPx()
+        val left = pad
+        val right = size.width - pad
+        val perEv = (right - left) / 6f
+        val mid = (left + right) / 2f
+        val baseY = size.height - 4.dp.toPx()
+        // Marcas: cada tercio, más largas en los pasos completos.
+        for (k in -9..9) {
+            val x = mid + k / 3f * perEv
+            val full = k % 3 == 0
+            val h = if (full) 6.dp.toPx() else 3.dp.toPx()
+            drawLine(Color(0xCCFFFFFF), Offset(x, baseY - h), Offset(x, baseY), 1.dp.toPx())
         }
-        val x = mid + ev.coerceIn(-3.3, 3.3).toFloat() * perEv
-        drawLine(Amber, Offset(x, 0f), Offset(x, size.height), 2.5.dp.toPx())
+        // Números en los pasos completos.
+        for (k in -3..3) {
+            val label = when {
+                k == 0 -> "0"
+                k == -3 -> "−3"
+                k == 3 -> "+3"
+                else -> kotlin.math.abs(k).toString()
+            }
+            val t = textMeasurer.measure(label, TextStyle(color = Color(0xCCFFFFFF), fontSize = 9.sp))
+            drawText(t, topLeft = Offset(mid + k * perEv - t.size.width / 2f, 1.dp.toPx()))
+        }
+        if (ev == null) return@Canvas
+        val clamped = ev.coerceIn(-3.0, 3.0).toFloat()
+        val x = mid + clamped * perEv
+        val barTop = baseY - 2.5.dp.toPx()
+        // Barra desde el 0 hasta la medida.
+        drawRect(
+            Amber,
+            topLeft = Offset(minOf(mid, x), barTop),
+            size = Size(kotlin.math.abs(x - mid).coerceAtLeast(2.dp.toPx()), 2.5.dp.toPx()),
+        )
+        // Fuera de escala: flecha en el extremo.
+        if (ev > 3.0 || ev < -3.0) {
+            val dir = if (ev > 0) 1f else -1f
+            val tipX = if (ev > 0) size.width - 3.dp.toPx() else 3.dp.toPx()
+            val baseX = tipX - dir * 7.dp.toPx()
+            val cy = baseY - 3.dp.toPx()
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(tipX, cy)
+                lineTo(baseX, cy - 4.dp.toPx())
+                lineTo(baseX, cy + 4.dp.toPx())
+                close()
+            }
+            drawPath(path, Amber)
+        }
     }
 }
 
@@ -1523,7 +1576,7 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                 }
             }
             ChoiceRow("Ráfaga para apilar") {
-                for (n in listOf(0, 4, 8, 16)) {
+                for (n in listOf(0, 4, 8)) {
                     Pill(if (n == 0) "No" else "$n tomas", selected = state.stackCount == n) { actions.onStack(n) }
                 }
             }

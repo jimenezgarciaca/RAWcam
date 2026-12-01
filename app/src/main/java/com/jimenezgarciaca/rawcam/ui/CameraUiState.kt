@@ -81,7 +81,7 @@ class CameraUiState {
     /** Marco de recorte sobre el visor: "" (ninguno), "3:2", "1:1" o "16:9". */
     var cropFrame by mutableStateOf("")
 
-    /** Ráfaga de tomas iguales para apilar: 0 (desactivada), 4, 8 o 16. */
+    /** Ráfaga de tomas iguales para apilar: 0 (desactivada), 4 u 8. */
     var stackCount by mutableStateOf(0)
 
     /** Pedir un dark frame tras cada disparo. */
@@ -129,7 +129,8 @@ class Prefs(context: Context) {
         state.author = sp.getString("author", "") ?: ""
         state.saveLocation = sp.getBoolean("saveLocation", false)
         state.cropFrame = sp.getString("cropFrame", "") ?: ""
-        state.stackCount = sp.getInt("stackCount", 0)
+        // La ráfaga de 16 se retiró: 8 tomas bastan para apilar.
+        state.stackCount = sp.getInt("stackCount", 0).coerceAtMost(8)
         state.darkFrame = sp.getBoolean("darkFrame", false)
         state.nightMode = sp.getBoolean("nightMode", false)
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
