@@ -198,6 +198,22 @@ Decisiones de implementación:
 
 ## Release 5 — Ráfagas para apilar, dark frame y ayudas de disparo
 
+Estado (1 de diciembre de 2026): escrita en la rama `r5`, pendiente de probar.
+
+Decisiones de implementación:
+
+- Ráfaga para apilar de 4, 8 o 16 tomas, en `Imágenes/RAWcam/Rafaga_<fecha>/` con la etiqueta `RAWcam|ráfaga|<fecha>`. Excluye el horquillado (una serie cada vez). Las series se lanzan en bloques de 8 tomas, lo que cabe en el lector RAW: en 16 tomas hay una pausa breve entre bloques.
+
+- Dark frame: con la opción activa, tras cada foto o serie aparece un aviso con la exposición e ISO aplicados; el siguiente disparo (pantalla o volumen) hace la toma con el objetivo tapado, con esos mismos valores. Se guarda como `<foto>_dark.dng` junto a la foto o en la carpeta de la serie, con la etiqueta `RAWcam|dark frame|<foto>`. Se puede omitir y se cancela al cambiar de objetivo.
+
+- Exposímetro: con exposición e ISO manuales, el hueco del EV en la franja del visor muestra la diferencia con lo que pide el modo de medición elegido, con una escala de −3 a +3; en ámbar a partir de 1 EV.
+
+- Modo nocturno: filtro de color sobre toda la interfaz, el visor en rojo desde su shader y el brillo de la pantalla al 5 %.
+
+- Disparo al estar quieto: opción del temporizador; dispara cuando el giroscopio marca menos de 0,03 rad/s durante medio segundo, y a los 15 s dispara igualmente avisando.
+
+- Cuenta atrás: en tomas de 1 s o más, "Exponiendo · quedan X s"; en series, "Toma N de M".
+
 Elegidas el 1 de diciembre de 2026 tras comparar con Halide, ProShot, Expert RAW, la cámara de Lightroom y Photography Pro de Sony. Sin edición en la app: el apilado y la resta del dark frame se hacen fuera (Siril, Sequator; darktable no resta dark frames).
 
 - Ráfaga de N RAW idénticos para promediar fuera y reducir ruido, en su carpeta, como el horquillado.
