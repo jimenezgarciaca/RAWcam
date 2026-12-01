@@ -71,6 +71,10 @@ class CameraUiState {
     /** Guardar la ubicación en el DNG. */
     var saveLocation by mutableStateOf(false)
 
+    /** Miniatura y dirección de la última foto (en una serie, la toma base). */
+    var lastThumb by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    var lastUri by mutableStateOf<android.net.Uri?>(null)
+
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
 

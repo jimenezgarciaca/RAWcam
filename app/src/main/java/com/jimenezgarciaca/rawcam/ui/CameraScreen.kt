@@ -8,6 +8,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -112,6 +115,7 @@ class CameraActions(
     val onBracket: (count: Int, stepThirds: Int) -> Unit,
     val onAuthor: (String) -> Unit,
     val onSaveLocation: (Boolean) -> Unit,
+    val onOpenLast: () -> Unit,
     val onRequestPermission: () -> Unit,
 )
 
@@ -148,7 +152,7 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                     CompactHistogram(state)
                     // Botones en una columna y, a su lado, la rueda a toda la altura libre.
                     Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
-                        PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight())
+                        PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight(), vertical = true)
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             state.panel?.let { ScaleRow(it, state, actions, vertical = true) }
                         }
@@ -164,14 +168,22 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 ) {
                     RoundButton("☰", "Ajustes") { state.showSettings = true }
                     ShutterButton(state, actions)
+                    // Con el móvil girado, debajo del disparador es "a su derecha".
+                    LastPhoto(state, actions)
                     FrontButton(state, actions)
                 }
             }
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
-                HistogramBar(state, actions)
-                ValuesRow(state)
+                HistogramBar(state, actions, withEttr = false)
+                // Misma lógica que en horizontal: los valores van sobre el visor y aquí quedan los botones.
+                PanelButtons(
+                    state,
+                    actions,
+                    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp, vertical = 2.dp),
+                    vertical = false,
+                )
                 Box(Modifier.fillMaxWidth().height(52.dp)) {
                     state.panel?.let { ScaleRow(it, state, actions) }
                 }
@@ -235,10 +247,11 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
         }
         // En horizontal, los valores van sobre el visor, arriba, y el panel
         // de la derecha queda solo con botones y rueda.
-        val landscape = state.displayRotation == 90 || state.displayRotation == 270
-        if (landscape && state.hasPermission) {
-            Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
-                ValuesOverlay(state)
+        // Valores sobre el visor, en una franja translúcida ancha y baja: tapa poco alto de imagen.
+        if (state.hasPermission) {
+            BoxWithConstraints(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 8.dp)) {
+                val w = minOf(maxWidth * 0.74f, 340.dp)
+                ValuesOverlay(state, Modifier.align(Alignment.TopCenter).width(w))
             }
         }
         // Horquillado activo: se avisa arriba a la izquierda, para no llevarse sorpresas.
@@ -255,7 +268,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 8.dp, end = 8.dp, top = if (landscape) 64.dp else 8.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0x99000000))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -275,7 +288,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontSize = 13.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(start = 8.dp, end = 8.dp, top = if (landscape) 64.dp else 8.dp)
+                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xAA000000))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -598,53 +611,25 @@ private fun CameraUiState.togglePanel(p: Panel) {
     panel = if (panel == p) null else p
 }
 
-/** Celda de valor con aspecto de botón: fondo, borde ámbar si está abierta. */
+/** Botones de parámetro, ETTR y AE-L: en columna (horizontal) o en fila (vertical). */
 @Composable
-private fun ValueCell(item: ValueItem, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier
-            .height(56.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0x33FFC107) else Faint)
-            .border(1.5.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            item.value,
-            color = item.valueColor,
-            fontSize = 17.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-        )
-        Text(item.label, color = item.labelColor, fontSize = 10.sp, letterSpacing = 0.6.sp, maxLines = 1)
-    }
-}
-
-/** Fila de valores bajo el visor (vertical). */
-@Composable
-private fun ValuesRow(state: CameraUiState) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (item in valueItems(state)) {
-            ValueCell(item, state.panel == item.panel, Modifier.weight(1f)) { state.togglePanel(item.panel) }
+private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier: Modifier, vertical: Boolean) {
+    val buttons: List<Triple<String, Boolean, () -> Unit>> =
+        valueItems(state).map { item -> Triple(item.button, state.panel == item.panel, { state.togglePanel(item.panel) }) } +
+            Triple("ETTR", false, actions.onEttr) +
+            Triple("AE-L", state.settings.aeLocked, actions.onAeLock)
+    if (vertical) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((text, selected, onClick) in buttons) {
+                PanelButton(text, selected, Modifier.weight(1f).fillMaxWidth().heightIn(max = 56.dp), onClick)
+            }
         }
-    }
-}
-
-/** Botones de parámetro en columna (horizontal), más ETTR y AE-L al final. */
-@Composable
-private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier: Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (item in valueItems(state)) {
-            val selected = state.panel == item.panel
-            PanelButton(item.button, selected, Modifier.weight(1f)) { state.togglePanel(item.panel) }
+    } else {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((text, selected, onClick) in buttons) {
+                PanelButton(text, selected, Modifier.weight(1f).fillMaxHeight(), onClick)
+            }
         }
-        PanelButton("ETTR", false, Modifier.weight(1f), onClick = actions.onEttr)
-        PanelButton("AE-L", state.settings.aeLocked, Modifier.weight(1f), onClick = actions.onAeLock)
     }
 }
 
@@ -652,8 +637,6 @@ private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier:
 private fun PanelButton(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier
-            .fillMaxWidth()
-            .heightIn(max = 56.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) Color(0x33FFC107) else Faint)
             .border(1.5.dp, if (selected) Amber else Color.Transparent, RoundedCornerShape(12.dp))
@@ -671,26 +654,25 @@ private fun PanelButton(text: String, selected: Boolean, modifier: Modifier, onC
     }
 }
 
-/** Valores sobre el visor (horizontal): solo lectura; el ajuste se hace con los botones. */
+/** Valores sobre el visor: solo lectura; el ajuste se hace con los botones. */
 @Composable
-private fun ValuesOverlay(state: CameraUiState) {
+private fun ValuesOverlay(state: CameraUiState, modifier: Modifier) {
     Row(
-        Modifier
+        modifier
+            .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0x80000000))
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         for (item in valueItems(state)) {
             val selected = state.panel == item.panel
-            Column(
-                Modifier.padding(horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     item.value,
                     color = if (selected) Amber else item.valueColor,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                 )
@@ -1145,15 +1127,37 @@ private fun BottomRow(state: CameraUiState, actions: CameraActions) {
         Modifier
             .fillMaxWidth()
             .height(100.dp)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 22.dp),
     ) {
         Box(Modifier.align(Alignment.CenterStart)) { FrontButton(state, actions) }
-        // AE-L junto al disparador, donde cae el pulgar.
-        Box(Modifier.align(Alignment.Center).offset(x = (-92).dp)) {
-            Pill("AE-L", selected = state.settings.aeLocked, color = Color.White, onClick = actions.onAeLock)
-        }
         Box(Modifier.align(Alignment.Center)) { ShutterButton(state, actions) }
+        // La última foto, a la derecha del disparador.
+        Box(Modifier.align(Alignment.Center).offset(x = 88.dp)) { LastPhoto(state, actions) }
         Box(Modifier.align(Alignment.CenterEnd)) { RoundButton("☰", "Ajustes") { state.showSettings = true } }
+    }
+}
+
+/** Miniatura de la última foto; al tocarla se abre en la galería. Vacía hasta la primera foto. */
+@Composable
+private fun LastPhoto(state: CameraUiState, actions: CameraActions) {
+    val thumb = state.lastThumb
+    Box(
+        Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Faint)
+            .border(2.dp, if (thumb != null) Color.White else Color(0x55FFFFFF), RoundedCornerShape(12.dp))
+            .clickable(enabled = state.lastUri != null, onClick = actions.onOpenLast)
+            .semantics { contentDescription = "Abrir la última foto en la galería" },
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 

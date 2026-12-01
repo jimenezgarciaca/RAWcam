@@ -680,6 +680,7 @@ class CameraController(private val context: Context) {
         val millis = SimpleDateFormat("SSS", Locale.ROOT).format(Date())
         val folder = if (shots.size > 1) "Serie_$stamp" else null
         val names = mutableListOf<String>()
+        val uris = mutableListOf<android.net.Uri>()
         try {
             if (requests.size == 1) {
                 ses.capture(requests[0], callback, thread.handler)
@@ -711,9 +712,10 @@ class CameraController(private val context: Context) {
                                 dng.setOrientation(exifOrientation(rotation))
                                 dng.setDescription("RAWcam ${l.focalMm?.let { "$it mm" } ?: l.label}")
                                 if (location != null) dng.setLocation(location)
-                                saveDngIn(context, folder, name, patch = { fd -> appendXmpToTiff(fd, xmp) }) { out ->
+                                val saved = saveDngIn(context, folder, name, patch = { fd -> appendXmpToTiff(fd, xmp) }) { out ->
                                     dng.writeImage(out, image)
                                 }
+                                uris += saved.uri
                             }
                         }
                         names += name
@@ -724,7 +726,7 @@ class CameraController(private val context: Context) {
                     }
                 }
             }
-            return CaptureOutcome(names, folder)
+            return CaptureOutcome(names, uris, folder)
         } finally {
             thread.handler.post {
                 // Lo que quede sin usar (por error o tiempo agotado) se libera.
@@ -779,7 +781,7 @@ data class Bracket(val count: Int, val stepEv: Double)
 data class Shot(val exposureNs: Long?, val iso: Int?, val evOffset: Double)
 
 /** Ficheros guardados y, en una serie, su carpeta. */
-data class CaptureOutcome(val files: List<String>, val folder: String?)
+data class CaptureOutcome(val files: List<String>, val uris: List<android.net.Uri>, val folder: String?)
 
 /** "0EV", "-1EV", "+0,7EV": para nombres de fichero y etiquetas. */
 fun evTag(ev: Double): String {

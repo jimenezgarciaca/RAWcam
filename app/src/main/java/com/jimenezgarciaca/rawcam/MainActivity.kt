@@ -1,6 +1,11 @@
 package com.jimenezgarciaca.rawcam
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ContentUris
+import android.provider.MediaStore
+import android.util.Size
+import androidx.compose.ui.graphics.asImageBitmap
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -53,6 +58,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -127,6 +133,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             },
             onAuthor = { a: String -> state.author = a; prefs.save(state) },
             onSaveLocation = ::setSaveLocation,
+            onOpenLast = ::openLastPhoto,
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
         )
     }
@@ -162,6 +169,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        loadLastPhoto()
         locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         state.hasPermission = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -338,6 +346,53 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         return if (ageMs < 10 * 60_000L) loc else null
     }
 
+    /**
+     * Abre la última foto en la galería del sistema: primero con la acción de
+     * "revisar" de las apps de cámara (permite pasar a las anteriores) y, si
+     * nadie la atiende, con la de ver.
+     */
+    private fun openLastPhoto() {
+        val uri = state.lastUri ?: return
+        val review = Intent(MediaStore.ACTION_REVIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/x-adobe-dng")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        for (intent in listOf(review, view)) {
+            try {
+                startActivity(intent)
+                return
+            } catch (e: ActivityNotFoundException) {
+                // Se prueba la siguiente.
+            }
+        }
+        state.message = "No hay ninguna app que abra DNG"
+    }
+
+    /** Al arrancar, recupera la última foto de RAWcam para la miniatura. */
+    private fun loadLastPhoto() {
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    contentResolver.query(
+                        collection,
+                        arrayOf(MediaStore.Images.Media._ID),
+                        "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?",
+                        arrayOf("${android.os.Environment.DIRECTORY_PICTURES}/RAWcam/%"),
+                        "${MediaStore.Images.Media.DATE_ADDED} DESC",
+                    )?.use { c ->
+                        if (c.moveToFirst()) ContentUris.withAppendedId(collection, c.getLong(0)) else null
+                    }?.let { uri ->
+                        uri to runCatching { contentResolver.loadThumbnail(uri, Size(192, 192), null) }.getOrNull()
+                    }
+                }.getOrNull()
+            } ?: return@launch
+            if (state.lastUri == null) {
+                state.lastUri = found.first
+                found.second?.let { state.lastThumb = it.asImageBitmap() }
+            }
+        }
+    }
+
     /** AE-L: congela la exposición medida. Sin efecto con todo manual. */
     private fun toggleAeLock() {
         val s = state.settings
@@ -458,14 +513,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     PhotoMeta(tags, state.author),
                     location,
                     onExposureStarted = {
-                        // Hilo de cámara: sonido y destello al empezar la exposición.
+                        // Hilo de cámara: sonido y destello al empezar la exposición,
+                        // y la miniatura con lo que muestra el visor en ese momento.
                         if (!state.silent) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
-                        runOnUiThread { flashViewfinder() }
+                        runOnUiThread {
+                            flashViewfinder()
+                            preview.snapshot { bmp -> state.lastThumb = bmp.asImageBitmap() }
+                        }
                     },
                     onSaved = { done, total ->
                         if (total > 1) runOnUiThread { state.busyMessage = "Guardando $done de $total…" }
                     },
                 )
+                outcome.uris.firstOrNull()?.let { state.lastUri = it }
                 val gpsNote = if (state.saveLocation && location == null) " (sin GPS)" else ""
                 state.message = if (outcome.folder != null) {
                     "Serie guardada en ${outcome.folder}$gpsNote"

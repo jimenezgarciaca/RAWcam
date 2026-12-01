@@ -2,6 +2,7 @@ package com.jimenezgarciaca.rawcam.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
@@ -53,6 +54,17 @@ class PreviewView(
         requestRender()
     }
 
+    /**
+     * Captura lo que muestra el visor (sin peaking), reducido a unos [maxSide]
+     * píxeles, para la miniatura de la última foto. [onReady] se llama en el
+     * hilo principal.
+     */
+    fun snapshot(maxSide: Int = 192, onReady: (Bitmap) -> Unit) {
+        renderer.snapshotSide = maxSide
+        renderer.snapshotRequest = onReady
+        requestRender()
+    }
+
     /** Tamaño del buffer de la cámara, para que el peaking compare píxeles vecinos. */
     fun setBufferSize(width: Int, height: Int) {
         if (width > 0 && height > 0) {
@@ -70,6 +82,10 @@ class PreviewView(
         @Volatile var displayRotation = 0
         @Volatile var texelX = 1f / 1440
         @Volatile var texelY = 1f / 1080
+        @Volatile var snapshotRequest: ((Bitmap) -> Unit)? = null
+        @Volatile var snapshotSide = 192
+        private var viewWidth = 0
+        private var viewHeight = 0
 
         private var program = 0
         private var textureId = 0
@@ -99,6 +115,8 @@ class PreviewView(
 
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
             GLES20.glViewport(0, 0, width, height)
+            viewWidth = width
+            viewHeight = height
         }
 
         override fun onDrawFrame(gl: GL10?) {
@@ -110,6 +128,34 @@ class PreviewView(
             }
             texture.getTransformMatrix(texMatrix)
 
+            val request = snapshotRequest
+            if (request != null && viewWidth > 0 && viewHeight > 0) {
+                snapshotRequest = null
+                // La miniatura, sin los bordes del peaking.
+                draw(peak = false)
+                val bitmap = readSnapshot()
+                view.post { request(bitmap) }
+            }
+            draw(peaking)
+        }
+
+        private fun readSnapshot(): Bitmap {
+            val w = viewWidth
+            val h = viewHeight
+            val buffer = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+            val full = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            buffer.rewind()
+            full.copyPixelsFromBuffer(buffer)
+            // OpenGL lee de abajo arriba: se voltea y se reduce a la vez.
+            val scale = snapshotSide.toFloat() / maxOf(w, h)
+            val m = android.graphics.Matrix().apply { setScale(scale, -scale) }
+            val small = Bitmap.createBitmap(full, 0, 0, w, h, m, true)
+            full.recycle()
+            return small
+        }
+
+        private fun draw(peak: Boolean) {
             Matrix.setIdentityM(mvpMatrix, 0)
             if (displayRotation != 0) Matrix.rotateM(mvpMatrix, 0, displayRotation.toFloat(), 0f, 0f, 1f)
 
@@ -129,7 +175,7 @@ class PreviewView(
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uTexture"), 0)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uPeaking"), if (peaking) 1f else 0f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uPeaking"), if (peak) 1f else 0f)
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uTexel"), texelX, texelY)
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
