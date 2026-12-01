@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1186,6 +1187,8 @@ private fun SectionTitle(text: String) {
 private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
     val s = state.settings
     val analog = state.lens?.maxAnalogIso
+    // "Atrás" cierra los ajustes y vuelve al visor en lugar de salir de la app.
+    BackHandler { state.showSettings = false }
     Box(
         Modifier
             .fillMaxSize()
