@@ -76,7 +76,7 @@ fun saveImage(context: Context, name: String, mime: String, write: (OutputStream
         Environment.DIRECTORY_PICTURES + "/RAWcam",
         name,
         mime,
-        write,
+        write = write,
     )
 
 /**
