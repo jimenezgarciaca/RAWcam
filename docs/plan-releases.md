@@ -62,7 +62,7 @@ Criterio de salida: decidir si el indicador de quemado basado en RAW y el apilad
 
 - Release 1: por encima de ISO 666 la ganancia es digital y no aporta nada al RAW frente a subir la exposición en darktable. La interfaz lo marca y el ETTR no propone valores por encima.
 
-- Release 4: el límite no es la captura sino la escritura (unos 10 DNG por segundo) y el espacio (25 MB por DNG). Las ráfagas largas se capturan al ritmo de escritura o hace falta comprimir el DNG.
+- Release 5 (ráfagas): el límite no es la captura sino la escritura (unos 10 DNG por segundo) y el espacio (25 MB por DNG). Las ráfagas largas se capturan al ritmo de escritura o hace falta comprimir el DNG.
 
 - Mapa de sombreado de lente: se captura siempre activado. Con él, `DngCreator` incluye en el DNG la corrección de viñeteo y color (OpcodeList2, un GainMap de 25x33 puntos por canal CFA, con ganancia de hasta 1,59 en las esquinas) y darktable la aplica. Sin él, el RAW conserva el viñeteo (unos -0,75 EV en las esquinas medidos en la prueba) y un sombreado de color de alrededor del 4 % en B/G.
 
@@ -132,13 +132,25 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 Estado (1 de diciembre de 2026): hechos y unidos a `main` los ajustes de uso y la disposición en horizontal. Pendiente: horquillado, carpetas por serie, XMP, GPS y logo.
 
+Funciones tomadas de una réflex (revisión del 1 de diciembre de 2026): se incluyen las que mejoran la exposición del RAW o el enfoque y son viables con la cámara del Pixel.
+
+- Modos de medición: evaluativa (media de la escena, la actual), ponderada al centro, puntual (alrededor del punto de enfoque) y protección de altas luces (lleva las luces cerca de la saturación, como un ETTR continuo).
+
+- Bloqueo de exposición (AE-L): congela la exposición medida para reencuadrar.
+
+- Límites de la exposición automática: ISO máximo (por defecto el máximo analógico, 666) y velocidad mínima a pulso (por defecto 1/60).
+
 - Horquillado de exposición en RAW (3, 5 o 7 disparos, paso configurable) con `captureBurst`.
 
 - Cada serie se guarda en su carpeta, con nombres coherentes.
 
-- XMP sidecar (`archivo.dng.xmp`) con etiquetas y agrupación, para que darktable importe las series ya organizadas.
+- Metadatos para darktable: etiquetas por serie, autor y copyright. El DNG que genera Android no admite autor ni copyright, así que van en XMP.
 
 - GPS en los metadatos (pendiente desde la release 1).
+
+- Focales en milímetros equivalentes en el selector de objetivo (13, 24 y 49 mm).
+
+- Disparo silencioso como opción en Ajustes.
 
 - Logo de la app (icono del lanzador).
 
@@ -146,9 +158,19 @@ Estado (1 de diciembre de 2026): hechos y unidos a `main` los ajustes de uso y l
 
 - Uso en horizontal con disposición propia (rama `horizontal`; aprobado por el usuario el 1 de diciembre de 2026): visor 4:3 a la izquierda con los valores (EV, exposición, ISO, foco) superpuestos arriba; a la derecha, histograma con negros y quemado, y debajo una columna de botones (EV, EXP., ISO, FOCO, ETTR) con la rueda vertical a su lado, a toda la altura libre; disparador en el borde derecho. La app gira con el móvil sin cerrar la cámara; la imagen del visor, el enfoque al tocar y el aviso de quemado se adaptan al giro. Los valores tienen aspecto de botón (fondo y borde ámbar al estar abiertos) también en vertical.
 
+Descartado (1 de diciembre de 2026), de las funciones de una réflex: prioridad de apertura y previsualización de profundidad de campo (el diafragma es fijo, f/1,68), exposición múltiple y estilos de imagen (son procesado), flash (el LED no lo sustituye) y rueda de modos PASM (duplica los AUTO de cada valor).
+
 Descartado (30 de noviembre de 2026): modos personalizados C1-C3, porque añaden menús a una interfaz que se ha querido mínima, y disparo con mando Bluetooth, porque la mayoría de mandos se presentan como teclas de volumen y esas ya disparan.
 
-## Release 4 — Ráfagas, apilado y exposiciones largas
+## Release 4 — Enfoque manual y encuadre
+
+- Ampliación del visor (5x y 10x) sobre una zona, para enfocar a mano. Con recorte en el sensor para no perder detalle.
+
+- Medio recorrido del disparador: mantener pulsado bloquea enfoque y exposición; al soltar, dispara.
+
+- Marcos de recorte 3:2, 1:1 y 16:9 sobre el visor.
+
+## Release 5 — Ráfagas, apilado y exposiciones largas
 
 Todo con trípode. El apilado se hace fuera de la app.
 
@@ -157,6 +179,8 @@ Todo con trípode. El apilado se hace fuera de la app.
 - Exposiciones largas que superan el máximo del sensor mediante una serie de disparos para apilar fuera (simula un filtro ND, estelas de luz).
 
 - Intervalómetro: intervalo, número de disparos y duración total, con la pantalla atenuada.
+
+- Ráfaga continua mientras se mantiene el disparador, al ritmo de escritura (unos 10 DNG por segundo).
 
 - Dark frame opcional para restar píxeles calientes. El usuario tapa la lente cuando la app se lo pide.
 
