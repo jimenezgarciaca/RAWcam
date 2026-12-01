@@ -65,6 +65,21 @@ class PreviewView(
         requestRender()
     }
 
+    /**
+     * Lupa sin recorte en el sensor: amplía la imagen del visor [zoom] veces
+     * alrededor de (u, v), en coordenadas 0-1 del visor tal como se ve.
+     */
+    fun setViewZoom(zoom: Float, u: Float, v: Float) {
+        // El centro se limita para que la zona ampliada no se salga de la imagen.
+        val margin = if (zoom > 1f) 0.5f / zoom else 0.5f
+        val cu = u.coerceIn(margin, 1f - margin)
+        val cv = v.coerceIn(margin, 1f - margin)
+        renderer.zoom = zoom
+        renderer.zoomCx = cu * 2f - 1f
+        renderer.zoomCy = 1f - cv * 2f
+        requestRender()
+    }
+
     /** Tamaño del buffer de la cámara, para que el peaking compare píxeles vecinos. */
     fun setBufferSize(width: Int, height: Int) {
         if (width > 0 && height > 0) {
@@ -82,6 +97,9 @@ class PreviewView(
         @Volatile var displayRotation = 0
         @Volatile var texelX = 1f / 1440
         @Volatile var texelY = 1f / 1080
+        @Volatile var zoom = 1f
+        @Volatile var zoomCx = 0f
+        @Volatile var zoomCy = 0f
         @Volatile var snapshotRequest: ((Bitmap) -> Unit)? = null
         @Volatile var snapshotSide = 192
         private var viewWidth = 0
@@ -170,6 +188,7 @@ class PreviewView(
             GLES20.glEnableVertexAttribArray(aTexCoord)
             GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 0, texCoords)
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMvp"), 1, false, mvpMatrix, 0)
+            GLES20.glUniform3f(GLES20.glGetUniformLocation(program, "uZoom"), zoomCx, zoomCy, zoom)
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, texMatrix, 0)
 
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -221,9 +240,13 @@ class PreviewView(
             attribute vec4 aTexCoord;
             uniform mat4 uMvp;
             uniform mat4 uTexMatrix;
+            uniform vec3 uZoom;
             varying vec2 vTexCoord;
             void main() {
-                gl_Position = uMvp * aPosition;
+                vec4 p = uMvp * aPosition;
+                // Lupa: el punto (uZoom.x, uZoom.y) pasa al centro, ampliado uZoom.z veces.
+                p.xy = (p.xy - uZoom.xy) * uZoom.z;
+                gl_Position = p;
                 vTexCoord = (uTexMatrix * aTexCoord).xy;
             }
         """

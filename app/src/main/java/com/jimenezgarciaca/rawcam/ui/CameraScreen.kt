@@ -18,6 +18,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -116,6 +121,10 @@ class CameraActions(
     val onAuthor: (String) -> Unit,
     val onSaveLocation: (Boolean) -> Unit,
     val onOpenLast: () -> Unit,
+    val onMagnify: () -> Unit,
+    val onShutterHold: () -> Unit,
+    val onShutterRelease: (shoot: Boolean) -> Unit,
+    val onCropFrame: (String) -> Unit,
     val onRequestPermission: () -> Unit,
 )
 
@@ -199,14 +208,17 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
 private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: CameraActions, modifier: Modifier) {
     Box(modifier) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+        val magnified = state.magnify > 1
+        if (state.cropFrame.isNotEmpty() && !magnified) CropFrameOverlay(state.cropFrame)
         if (state.showGrid) GridOverlay()
-        if (state.showLevel && state.levelUsable) LevelOverlay(state.rollDegrees)
+        if (state.showLevel && state.levelUsable && !magnified) LevelOverlay(state.rollDegrees)
         val stats = state.stats
         val lens = state.lens
-        if (state.showClipping && stats != null && lens != null) {
+        // Con la lupa, el aviso de quemado y el recuadro de enfoque no cuadrarían con la imagen ampliada.
+        if (state.showClipping && stats != null && lens != null && !magnified) {
             ClipOverlay(stats, lens.sensorOrientation, lens.isFront, state.displayRotation)
         }
-        state.focusPoint?.let { (nu, nv) ->
+        if (!magnified) state.focusPoint?.let { (nu, nv) ->
             val (u, v) = naturalToDisplay(nu, nv, state.displayRotation)
             FocusBox(u, v, state.readout?.afState, state.focusLocked)
         }
@@ -253,6 +265,20 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 val w = minOf(maxWidth * 0.74f, 340.dp)
                 ValuesOverlay(state, Modifier.align(Alignment.TopCenter).width(w))
             }
+        }
+        if (magnified) {
+            Text(
+                "LUPA ×${state.magnify}" + if (state.magnifySensor) "" else " (visor)",
+                color = Color(0xFF4CAF50),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(start = 8.dp, end = 8.dp, top = 56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
         // Horquillado activo: se avisa arriba a la izquierda, para no llevarse sorpresas.
         if (state.bracketCount >= 3 && state.hasPermission) {
@@ -1010,7 +1036,20 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions,
                     actions.onResetFocus()
                 }
             }
-            Frame(pill = pill) { m ->
+            val framePill: @Composable () -> Unit = {
+                if (vertical) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pill()
+                        if (!s.focusAuto) Pill(magnifyLabel(state.magnify), selected = state.magnify > 1, onClick = actions.onMagnify)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pill()
+                        if (!s.focusAuto) Pill(magnifyLabel(state.magnify), selected = state.magnify > 1, onClick = actions.onMagnify)
+                    }
+                }
+            }
+            Frame(pill = framePill) { m ->
                 if (minFocus <= 0f) {
                     Box(m, contentAlignment = Alignment.Center) {
                         Text("Foco fijo", color = Dim, fontSize = 13.sp)
@@ -1103,17 +1142,72 @@ private fun LensSelector(state: CameraUiState, actions: CameraActions, compact: 
     }
 }
 
+/**
+ * Disparador. Un toque dispara. Mantenerlo pulsado hace de medio recorrido:
+ * bloquea enfoque y exposición, y al soltar dispara (si el dedo sale del
+ * botón, se cancela sin disparar).
+ */
 @Composable
 private fun ShutterButton(state: CameraUiState, actions: CameraActions) {
     val busy = state.busy()
+    val enabled = !busy && state.hasPermission
+    val onShutter = rememberUpdatedState(actions.onShutter)
+    val onHold = rememberUpdatedState(actions.onShutterHold)
+    val onRelease = rememberUpdatedState(actions.onShutterRelease)
     Box(
         Modifier
             .size(76.dp)
             .clip(CircleShape)
             .background(if (busy) Color.Gray else Color.White)
-            .clickable(enabled = !busy && state.hasPermission, onClick = actions.onShutter)
-            .semantics { contentDescription = "Disparar" },
+            .border(if (state.halfPressed) 5.dp else 0.dp, if (state.halfPressed) Amber else Color.Transparent, CircleShape)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown()
+                    var up: PointerInputChange? = null
+                    val quick = withTimeoutOrNull(350L) {
+                        up = waitForUpOrCancellation()
+                        true
+                    }
+                    if (quick == true) {
+                        if (up != null) onShutter.value()
+                        return@awaitEachGesture
+                    }
+                    onHold.value()
+                    val released = waitForUpOrCancellation()
+                    onRelease.value(released != null)
+                }
+            }
+            .semantics { contentDescription = "Disparar (mantener: bloquea enfoque y exposición)" },
     )
+}
+
+/** Marco de recorte: oscurece lo que queda fuera de la proporción elegida. */
+@Composable
+private fun CropFrameOverlay(frame: String) {
+    val parts = frame.split(':').mapNotNull { it.toFloatOrNull() }
+    if (parts.size != 2 || parts[0] <= 0f || parts[1] <= 0f) return
+    val long = maxOf(parts[0], parts[1])
+    val short = minOf(parts[0], parts[1])
+    Canvas(Modifier.fillMaxSize()) {
+        val vw = size.width
+        val vh = size.height
+        // La proporción va en el sentido del visor: apaisada en horizontal, vertical en vertical.
+        val r = if (vw >= vh) long / short else short / long
+        val (fw, fh) = if (r < vw / vh) (vh * r) to vh else vw to (vw / r)
+        val left = (vw - fw) / 2f
+        val top = (vh - fh) / 2f
+        val shade = Color(0x8C000000)
+        if (left > 0f) {
+            drawRect(shade, Offset(0f, 0f), Size(left, vh))
+            drawRect(shade, Offset(left + fw, 0f), Size(vw - left - fw, vh))
+        }
+        if (top > 0f) {
+            drawRect(shade, Offset(0f, 0f), Size(vw, top))
+            drawRect(shade, Offset(0f, top + fh), Size(vw, vh - top - fh))
+        }
+        drawRect(Color(0xB3FFFFFF), Offset(left, top), Size(fw, fh), style = Stroke(1.dp.toPx()))
+    }
 }
 
 @Composable
@@ -1274,6 +1368,11 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             }
 
             SectionTitle("Visor")
+            ChoiceRow("Marco de recorte") {
+                for (f in listOf("", "3:2", "1:1", "16:9")) {
+                    Pill(if (f.isEmpty()) "No" else f, selected = state.cropFrame == f) { actions.onCropFrame(f) }
+                }
+            }
             SwitchRow("Rejilla", state.showGrid, actions.onGrid)
             SwitchRow("Nivel", state.showLevel, actions.onLevel)
             SwitchRow("Aviso de quemado (RAW)", state.showClipping, actions.onClipping)
@@ -1293,3 +1392,5 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
         }
     }
 }
+
+private fun magnifyLabel(zoom: Int): String = if (zoom > 1) "Lupa ×$zoom" else "Lupa"

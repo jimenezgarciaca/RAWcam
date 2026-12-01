@@ -134,6 +134,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onAuthor = { a: String -> state.author = a; prefs.save(state) },
             onSaveLocation = ::setSaveLocation,
             onOpenLast = ::openLastPhoto,
+            onMagnify = ::cycleMagnify,
+            onShutterHold = ::shutterHold,
+            onShutterRelease = ::shutterRelease,
+            onCropFrame = { f: String -> state.cropFrame = f; prefs.save(state) },
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
         )
     }
@@ -233,6 +237,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun reopen() {
+        // Al abrir la cámara la lupa empieza apagada.
+        state.magnify = 1
+        state.magnifySensor = false
+        preview.setViewZoom(1f, 0.5f, 0.5f)
         if (!resumed || !state.hasPermission) return
         val t = texture ?: return
         if (!lensesLoaded) {
@@ -291,6 +299,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (focusModeChanged) {
             showDefaultFocusPoint()
             updatePeaking()
+            if (state.magnify > 1) applyMagnify(1, 0.5f, 0.5f)
         }
         updatePlanned()
         prefs.save(state)
@@ -344,6 +353,61 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val loc = lastLocation ?: return null
         val ageMs = (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000
         return if (ageMs < 10 * 60_000L) loc else null
+    }
+
+    /** Lupa del visor: 1, 5 o 10 aumentos alrededor de (u, v), en coordenadas del visor tal como se ve. */
+    private fun applyMagnify(zoom: Int, u: Float, v: Float) {
+        state.magnify = zoom
+        state.magnifyCenter = u to v
+        val (nu, nv) = displayToNatural(u, v, state.displayRotation)
+        val sensor = controller.setMagnify(zoom, nu, nv)
+        state.magnifySensor = sensor && zoom > 1
+        // Sin recorte en el sensor, se amplía la imagen del visor.
+        if (sensor || zoom <= 1) preview.setViewZoom(1f, 0.5f, 0.5f) else preview.setViewZoom(zoom.toFloat(), u, v)
+    }
+
+    private fun cycleMagnify() {
+        val next = when (state.magnify) {
+            1 -> 5
+            5 -> 10
+            else -> 1
+        }
+        val (u, v) = state.magnifyCenter
+        applyMagnify(next, u, v)
+    }
+
+    /** Lo que hay que deshacer al soltar el disparador mantenido. */
+    private var holdRestore: (() -> Unit)? = null
+
+    /** Medio recorrido: bloquea enfoque (si es automático) y exposición (si no es toda manual). */
+    private fun shutterHold() {
+        if (shootJob?.isActive == true || !state.hasPermission) return
+        val prevAe = state.settings.aeLocked
+        val prevFocusLocked = state.focusLocked
+        val point = state.focusPoint
+        if (!prevAe && !state.settings.exposureFullyManual) changeSettings(state.settings.copy(aeLocked = true))
+        var focusChanged = false
+        if (state.settings.focusAuto && point != null && !prevFocusLocked) {
+            if (controller.setFocusPoint(point.first, point.second, lock = true)) {
+                state.focusLocked = true
+                focusChanged = true
+            }
+        }
+        state.halfPressed = true
+        holdRestore = {
+            if (!prevAe && state.settings.aeLocked) changeSettings(state.settings.copy(aeLocked = false))
+            if (focusChanged && point != null && state.settings.focusAuto) {
+                controller.setFocusPoint(point.first, point.second, lock = false)
+                state.focusLocked = false
+            }
+        }
+    }
+
+    private fun shutterRelease(shoot: Boolean) {
+        state.halfPressed = false
+        val restore = holdRestore
+        holdRestore = null
+        if (shoot) shoot(after = restore) else restore?.invoke()
     }
 
     /**
@@ -468,7 +532,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun moveFocus(u: Float, v: Float, lock: Boolean) {
         state.panel = null
         if (!state.settings.focusAuto) {
-            state.message = "Enfoque manual: toca AUTO en el foco para elegir el punto"
+            // Con enfoque manual, tocar amplía ese punto; con la lupa puesta, desplaza la zona ampliada.
+            val z = state.magnify
+            val (cu, cv) = state.magnifyCenter
+            val center = if (z > 1) (cu + (u - 0.5f) / z) to (cv + (v - 0.5f) / z) else u to v
+            applyMagnify(if (z > 1) z else 5, center.first.coerceIn(0f, 1f), center.second.coerceIn(0f, 1f))
             return
         }
         val (nu, nv) = displayToNatural(u, v, state.displayRotation)
@@ -481,12 +549,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun resetFocus() {
+        if (state.magnify > 1) {
+            applyMagnify(1, 0.5f, 0.5f)
+            return
+        }
+        if (!state.settings.focusAuto) return
         controller.resetFocus()
         showDefaultFocusPoint()
     }
 
-    private fun shoot() {
-        if (shootJob?.isActive == true || !state.hasPermission) return
+    private fun shoot(after: (() -> Unit)? = null) {
+        if (shootJob?.isActive == true || !state.hasPermission) {
+            after?.invoke()
+            return
+        }
+        // La lupa solo es para enfocar: al disparar, el visor vuelve a la imagen completa.
+        if (state.magnify > 1) applyMagnify(1, 0.5f, 0.5f)
         shootJob = scope.launch {
             try {
                 for (i in state.timerSeconds downTo 1) {
@@ -505,6 +583,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 val tags = buildList {
                     add("RAWcam")
                     lens?.focalMm?.let { add("RAWcam|objetivo|$it mm") }
+                    // darktable no aplica recortes desde los metadatos: se deja la proporción como etiqueta.
+                    if (state.cropFrame.isNotEmpty()) add("RAWcam|recorte|${state.cropFrame}")
                 }
                 val location = currentLocation()
                 val outcome = controller.capture(
@@ -539,6 +619,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             } finally {
                 state.countdown = 0
                 state.busyMessage = null
+                after?.invoke()
             }
         }
     }
