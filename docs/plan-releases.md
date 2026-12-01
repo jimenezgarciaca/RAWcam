@@ -136,7 +136,7 @@ Decisiones de implementación:
 
 - Los metadatos (etiquetas, autor y copyright) van dentro del DNG, en un paquete XMP (etiqueta TIFF 700), y no en un fichero `.xmp` aparte: Android solo deja crear ficheros que no son imágenes en Descargas o Documentos, no junto a las fotos. darktable lee el XMP incrustado al importar (etiquetas, metadatos y GPS); comprobado que exiv2, la librería que usa, lo lee bien. DngCreator no permite añadirlo, así que se copia el IFD0 al final del fichero con la entrada nueva.
 
-- darktable no tiene forma de importar grupos desde los metadatos: cada serie lleva la etiqueta `RAWcam|horquillado|<fecha>` y cada toma su desplazamiento (`EV -1`), para filtrarlas en la colección.
+- Entre lo que darktable lee del XMP incrustado al importar no está la agrupación: cada serie lleva la etiqueta `RAWcam|horquillado|<fecha>` y cada toma su desplazamiento (`EV -1`), para filtrarlas en la colección.
 
 - Horquillado en orden 0, −, +, −2, +2…, variando la velocidad; si llega a su límite, el resto va al ISO. Cada serie se guarda en `Imágenes/RAWcam/Serie_<fecha>/`.
 
