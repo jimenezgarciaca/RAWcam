@@ -14,6 +14,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -122,6 +123,7 @@ class CameraActions(
     val onAuthor: (String) -> Unit,
     val onSaveLocation: (Boolean) -> Unit,
     val onOpenLast: () -> Unit,
+    val onOpenLastWith: () -> Unit,
     val onMagnify: () -> Unit,
     val onShutterHold: () -> Unit,
     val onShutterRelease: (shoot: Boolean) -> Unit,
@@ -1296,8 +1298,13 @@ private fun LastPhoto(state: CameraUiState, actions: CameraActions) {
             .clip(RoundedCornerShape(12.dp))
             .background(Faint)
             .border(2.dp, if (thumb != null) Color.White else Color(0x55FFFFFF), RoundedCornerShape(12.dp))
-            .clickable(enabled = state.lastUri != null, onClick = actions.onOpenLast)
-            .semantics { contentDescription = "Abrir la última foto en la galería" },
+            // Toque: la galería de siempre. Mantener: elegir con qué app abrirla.
+            .combinedClickable(
+                enabled = state.lastUri != null,
+                onClick = actions.onOpenLast,
+                onLongClick = actions.onOpenLastWith,
+            )
+            .semantics { contentDescription = "Abrir la última foto en la galería; mantener para elegir la app" },
     ) {
         if (thumb != null) {
             Image(

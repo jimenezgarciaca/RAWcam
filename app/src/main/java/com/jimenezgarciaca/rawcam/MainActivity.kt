@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onAuthor = { a: String -> state.author = a; prefs.save(state) },
             onSaveLocation = ::setSaveLocation,
             onOpenLast = ::openLastPhoto,
+            onOpenLastWith = ::openLastPhotoWith,
             onMagnify = ::cycleMagnify,
             onShutterHold = ::shutterHold,
             onShutterRelease = ::shutterRelease,
@@ -413,16 +414,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     /**
      * Abre la última foto en la galería del sistema: primero con la acción de
      * "revisar" de las apps de cámara (permite pasar a las anteriores) y, si
-     * nadie la atiende, con la de ver.
+     * nadie la atiende, con la de ver. Avisa de con qué app se abre.
      */
     private fun openLastPhoto() {
         val uri = state.lastUri ?: return
         val review = Intent(MediaStore.ACTION_REVIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/x-adobe-dng")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        for (intent in listOf(review, view)) {
+        for (intent in listOf(review, viewIntent(uri))) {
+            val target = intent.resolveActivity(packageManager) ?: continue
             try {
                 startActivity(intent)
+                val label = runCatching {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(target.packageName, 0))
+                }.getOrNull()
+                // "android" es el selector del sistema: ahí ya elige el usuario.
+                if (label != null && target.packageName != "android") {
+                    state.message = "Abriendo en $label · mantén la miniatura para elegir otra app"
+                }
                 return
             } catch (e: ActivityNotFoundException) {
                 // Se prueba la siguiente.
@@ -430,6 +437,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         state.message = "No hay ninguna app que abra DNG"
     }
+
+    /** Abre la última foto eligiendo la app en el selector de Android. */
+    private fun openLastPhotoWith() {
+        val uri = state.lastUri ?: return
+        try {
+            startActivity(Intent.createChooser(viewIntent(uri), "Abrir la foto con"))
+        } catch (e: ActivityNotFoundException) {
+            state.message = "No hay ninguna app que abra DNG"
+        }
+    }
+
+    private fun viewIntent(uri: android.net.Uri): Intent =
+        Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/x-adobe-dng")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
     /** Al arrancar, recupera la última foto de RAWcam para la miniatura. */
     private fun loadLastPhoto() {
