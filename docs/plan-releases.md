@@ -130,7 +130,7 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 ## Release 3 — Series, metadatos y flujo con darktable
 
-Estado (1 de diciembre de 2026): escrita en la rama `r3`, pendiente de probar. Los ajustes de uso y la disposición en horizontal ya están en `main`.
+Estado (1 de diciembre de 2026): cerrada y unida a `main`. Probado en el Pixel 8: DNG con etiquetas, descripción y GPS leídos por darktable; horquillado de 7 tomas con paso de 0,7 EV guardado en su carpeta, en el orden previsto.
 
 Decisiones de implementación:
 
