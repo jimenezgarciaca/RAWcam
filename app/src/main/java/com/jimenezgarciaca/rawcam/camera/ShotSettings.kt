@@ -52,7 +52,7 @@ enum class MeteringMode(val label: String, val help: String) {
     /** Lleva las luces cerca de la saturación: un ETTR continuo. */
     HIGHLIGHTS(
         "Luces",
-        "Expone para que lo más brillante quede a 0,5 EV de quemarse: aprovecha al máximo el RAW. La foto sale oscura y se levanta en darktable.",
+        "Expone para que lo más brillante quede a 0,5 EV de quemarse: aprovecha al máximo el RAW. Con luces fuertes en la escena, el resto sale oscuro y se levanta en darktable.",
     ),
 }
 
