@@ -172,13 +172,17 @@ Descartado (1 de diciembre de 2026), de las funciones de una réflex: prioridad 
 
 Descartado (30 de noviembre de 2026): modos personalizados C1-C3, porque añaden menús a una interfaz que se ha querido mínima, y disparo con mando Bluetooth, porque la mayoría de mandos se presentan como teclas de volumen y esas ya disparan.
 
-## Release 4 — Enfoque manual y encuadre
+## Release 4 — Enfoque manual, encuadre y homogeneización de la interfaz
 
 - Ampliación del visor (5x y 10x) sobre una zona, para enfocar a mano. Con recorte en el sensor para no perder detalle.
 
 - Medio recorrido del disparador: mantener pulsado bloquea enfoque y exposición; al soltar, dispara.
 
 - Marcos de recorte 3:2, 1:1 y 16:9 sobre el visor.
+
+- Miniatura de la última foto junto al disparador (a su derecha en vertical); al tocarla se abre en la galería del móvil. La app sigue sin galería propia: se delega en la del sistema. Pendiente de comprobar qué galerías abren DNG.
+
+- Misma disposición en vertical y en horizontal (petición del 1 de diciembre de 2026): en vertical, los valores pasan a ir sobre el visor, en la franja translúcida de arriba, como en horizontal; debajo del visor quedan los botones (EV, EXP., ISO, FOCO, ETTR, AE-L) y la rueda. Antes de escribirlo, maqueta en el lienzo "RAWcam — visor" con la nueva fila inferior (miniatura, disparador, cámara frontal, ajustes).
 
 ## Release 5 — Ráfagas, apilado y exposiciones largas
 
