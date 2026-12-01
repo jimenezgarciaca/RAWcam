@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import java.io.FileDescriptor
 import java.io.FilterOutputStream
 import java.io.OutputStream
 
@@ -31,6 +32,7 @@ private fun insertAndWrite(
     relativePath: String,
     name: String,
     mime: String,
+    patch: ((FileDescriptor) -> Unit)? = null,
     write: (OutputStream) -> Unit,
 ): SavedFile {
     val resolver = context.contentResolver
@@ -50,6 +52,12 @@ private fun insertAndWrite(
             counting.flush()
             bytes = counting.count
         } ?: throw IllegalStateException("No se pudo abrir $name para escribir")
+        // Retoque posterior con acceso aleatorio (p. ej. añadir XMP al DNG), antes de publicarlo.
+        if (patch != null) {
+            resolver.openFileDescriptor(uri, "rw")?.use { pfd -> patch(pfd.fileDescriptor) }
+                ?: throw IllegalStateException("No se pudo reabrir $name")
+            bytes = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: bytes
+        }
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
@@ -68,6 +76,27 @@ fun saveImage(context: Context, name: String, mime: String, write: (OutputStream
         Environment.DIRECTORY_PICTURES + "/RAWcam",
         name,
         mime,
+        write,
+    )
+
+/**
+ * Guarda un DNG en Imágenes/RAWcam o en una subcarpeta suya ([subfolder]).
+ * [patch] recibe el fichero ya escrito para retocarlo antes de publicarlo.
+ */
+fun saveDngIn(
+    context: Context,
+    subfolder: String?,
+    name: String,
+    patch: ((FileDescriptor) -> Unit)?,
+    write: (OutputStream) -> Unit,
+): SavedFile =
+    insertAndWrite(
+        context,
+        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+        Environment.DIRECTORY_PICTURES + "/RAWcam" + (subfolder?.let { "/$it" } ?: ""),
+        name,
+        "image/x-adobe-dng",
+        patch,
         write,
     )
 

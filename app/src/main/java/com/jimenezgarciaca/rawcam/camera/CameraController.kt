@@ -25,15 +25,16 @@ import android.view.Surface
 import com.jimenezgarciaca.rawcam.diag.CameraThread
 import com.jimenezgarciaca.rawcam.diag.createSession
 import com.jimenezgarciaca.rawcam.diag.open
-import com.jimenezgarciaca.rawcam.diag.saveImage
+import com.jimenezgarciaca.rawcam.diag.saveDngIn
 import kotlinx.coroutines.CompletableDeferred
+import android.location.Location
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -58,6 +59,12 @@ private const val HIGHLIGHT_MARGIN_EV = 0.5
 
 /** Velocidad más lenta que elige la exposición automática (1/15 s). */
 private const val SLOWEST_AUTO_SHUTTER_NS = 66_666_666L
+
+/**
+ * Imágenes RAW que el lector puede tener a la vez: un horquillado de 7 se
+ * retiene entero mientras se escriben los DNG, más el análisis y margen.
+ */
+private const val MAX_RAW_IMAGES = 11
 
 /** Lado de la zona de enfoque, como fracción del ancho del área activa. */
 private const val FOCUS_REGION_FRACTION = 0.12f
@@ -101,14 +108,9 @@ class CameraController(private val context: Context) {
     var onReadout: ((Readout) -> Unit)? = null
     private var lastReadoutMs = 0L
 
-    private val pendingRaw = AtomicReference<CompletableDeferred<Image>?>(null)
-
-    /** Marca de tiempo del disparo en curso; -1 hasta que empieza la exposición. */
+    /** Disparo en curso (una toma o un horquillado); nulo si no hay. */
     @Volatile
-    private var stillTimestamp = -1L
-
-    /** RAW recibido antes de saber la marca de tiempo del disparo (solo hilo de cámara). */
-    private var stillCandidate: Image? = null
+    private var still: StillJob? = null
 
     /** Analizador de los RAW del preview; nulo con la cámara cerrada. */
     @Volatile
@@ -156,7 +158,7 @@ class CameraController(private val context: Context) {
             previewSurface = surface
 
             analyzer = RawAnalyzer(lens.chars, rawSize.width, rawSize.height)
-            val reader = ImageReader.newInstance(rawSize.width, rawSize.height, ImageFormat.RAW_SENSOR, 4)
+            val reader = ImageReader.newInstance(rawSize.width, rawSize.height, ImageFormat.RAW_SENSOR, MAX_RAW_IMAGES)
             reader.setOnImageAvailableListener({ r -> onRawImage(r) }, thread.handler)
             rawReader = reader
 
@@ -192,31 +194,34 @@ class CameraController(private val context: Context) {
         val reader = rawReader
         rawReader = null
         thread.handler.post {
-            stillCandidate?.close()
-            stillCandidate = null
+            still?.let { job ->
+                for (c in job.candidates) c.close()
+                job.candidates.clear()
+                for (d in job.images) d.cancel()
+            }
             frameProducts.clear()
             lastFrameProduct = null
             reader?.close()
         }
         previewSurface?.release()
         previewSurface = null
-        pendingRaw.getAndSet(null)?.cancel()
     }
 
     /** Hilo de cámara: reparte cada RAW entre el disparo en curso y el análisis. */
     private fun onRawImage(reader: ImageReader) {
         val image = try { reader.acquireNextImage() } catch (e: IllegalStateException) { null } ?: return
-        val pending = pendingRaw.get()
-        if (pending != null) {
-            val ts = stillTimestamp
-            if (ts == image.timestamp) {
-                if (pendingRaw.compareAndSet(pending, null)) pending.complete(image) else image.close()
+        val job = still
+        if (job != null) {
+            val i = job.timestamps.indexOf(image.timestamp)
+            if (i >= 0) {
+                if (!job.images[i].complete(image)) image.close()
                 return
             }
-            if (ts == -1L) {
-                // Aún no se sabe qué frame es el del disparo: se guarda por si lo es.
-                stillCandidate?.close()
-                stillCandidate = image
+            if (!job.allStarted()) {
+                // Aún no se sabe qué frames son los del disparo: se guarda por si lo es.
+                job.candidates += image
+                // El lector tiene un número limitado de imágenes: no se retienen más de tres.
+                while (job.candidates.size > 3) job.candidates.removeAt(0).close()
                 return
             }
         }
@@ -598,74 +603,203 @@ class CameraController(private val context: Context) {
         else -> ExifInterface.ORIENTATION_NORMAL
     }
 
-    /** Dispara y guarda el DNG. Devuelve el nombre del fichero. */
-    suspend fun capture(deviceDegrees: Int, onExposureStarted: () -> Unit = {}): String {
+    /** Dispara una o varias tomas (horquillado) y guarda los DNG. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun capture(
+        deviceDegrees: Int,
+        bracket: Bracket?,
+        meta: PhotoMeta,
+        location: Location?,
+        onExposureStarted: () -> Unit = {},
+        onSaved: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): CaptureOutcome {
         val l = lens ?: throw IllegalStateException("cámara cerrada")
         val dev = device ?: throw IllegalStateException("cámara cerrada")
         val ses = session ?: throw IllegalStateException("cámara cerrada")
         val reader = rawReader ?: throw IllegalStateException("cámara cerrada")
+        if (still != null) throw IllegalStateException("ya hay un disparo en curso")
 
-        val imageDeferred = CompletableDeferred<Image>()
-        stillTimestamp = -1L
-        pendingRaw.set(imageDeferred)
-        val resultDeferred = CompletableDeferred<TotalCaptureResult>()
+        val shots = bracket?.let { bracketShots(it) } ?: listOf(Shot(null, null, 0.0))
+        val job = StillJob(shots.size)
+        still = job
 
-        val builder = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
-        builder.addTarget(reader.surface)
-        applySettings(builder, settings, forPreview = false)
-        if (l.hasLensShadingMap) {
-            builder.set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CM.STATISTICS_LENS_SHADING_MAP_MODE_ON)
-        }
-
-        val timeoutMs = expectedExposureNs() / 1_000_000 + 15_000
-        ses.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
-            override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
-                stillTimestamp = timestamp
-                val candidate = stillCandidate
-                stillCandidate = null
-                if (candidate != null) {
-                    if (candidate.timestamp == timestamp && pendingRaw.compareAndSet(imageDeferred, null)) {
-                        imageDeferred.complete(candidate)
-                    } else {
-                        candidate.close()
+        val requests = shots.mapIndexed { i, shot ->
+            dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(reader.surface)
+                applySettings(this, settings, forPreview = false)
+                if (shot.exposureNs != null && shot.iso != null) {
+                    set(CaptureRequest.CONTROL_AE_MODE, CM.CONTROL_AE_MODE_OFF)
+                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, shot.exposureNs)
+                    set(CaptureRequest.SENSOR_SENSITIVITY, shot.iso)
+                    set(CaptureRequest.SENSOR_FRAME_DURATION, shot.exposureNs)
+                    if (l.chars.get(CC.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
+                        set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100)
                     }
                 }
-                onExposureStarted()
+                if (l.hasLensShadingMap) {
+                    set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CM.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+                }
+                setTag(i)
+            }.build()
+        }
+
+        val callback = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                val i = r.tag as? Int ?: return
+                job.timestamps[i] = timestamp
+                // ¿Había llegado ya su RAW?
+                val iter = job.candidates.iterator()
+                while (iter.hasNext()) {
+                    val c = iter.next()
+                    if (c.timestamp == timestamp) {
+                        iter.remove()
+                        if (!job.images[i].complete(c)) c.close()
+                    }
+                }
+                if (job.allStarted()) {
+                    for (c in job.candidates) c.close()
+                    job.candidates.clear()
+                }
+                if (i == 0) onExposureStarted()
             }
 
             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
-                resultDeferred.complete(result)
+                val i = r.tag as? Int ?: return
+                job.results[i].complete(result)
             }
 
             override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
-                resultDeferred.completeExceptionally(IllegalStateException("captura fallida (${failure.reason})"))
+                val i = r.tag as? Int ?: return
+                job.results[i].completeExceptionally(IllegalStateException("captura fallida (${failure.reason})"))
             }
-        }, thread.handler)
+        }
 
-        var image: Image? = null
+        val totalExposureMs = shots.sumOf { (it.exposureNs ?: expectedExposureNs()) / 1_000_000 }
+        val timeoutMs = totalExposureMs + 15_000L * shots.size
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+        val millis = SimpleDateFormat("SSS", Locale.ROOT).format(Date())
+        val folder = if (shots.size > 1) "Serie_$stamp" else null
+        val names = mutableListOf<String>()
         try {
-            val result = withTimeout(timeoutMs) { resultDeferred.await() }
-            val received = withTimeout(timeoutMs) { imageDeferred.await() }
-            image = received
-            val forDng = resultFor(result)
-            val rotation = captureRotation(l, deviceDegrees)
-            val name = "RAWcam_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.ROOT).format(Date()) + ".dng"
-            withContext(Dispatchers.IO) {
-                DngCreator(l.chars, forDng).use { dng ->
-                    dng.setOrientation(exifOrientation(rotation))
-                    dng.setDescription("RAWcam ${l.label}")
-                    saveImage(context, name, "image/x-adobe-dng") { out -> dng.writeImage(out, received) }
+            if (requests.size == 1) {
+                ses.capture(requests[0], callback, thread.handler)
+            } else {
+                ses.captureBurst(requests, callback, thread.handler)
+            }
+            withTimeout(timeoutMs) {
+                for ((i, shot) in shots.withIndex()) {
+                    val result = job.results[i].await()
+                    val image = job.images[i].await()
+                    try {
+                        val name = if (folder == null) {
+                            "RAWcam_${stamp}_$millis.dng"
+                        } else {
+                            "RAWcam_${stamp}_${i + 1}_${evTag(shot.evOffset)}.dng"
+                        }
+                        val tags = buildList {
+                            addAll(meta.tags)
+                            if (folder != null) {
+                                add("RAWcam|horquillado|$stamp")
+                                add("RAWcam|horquillado|EV ${evTag(shot.evOffset)}")
+                            }
+                        }
+                        val xmp = buildXmp(meta.copy(tags = tags))
+                        val forDng = resultFor(result)
+                        val rotation = captureRotation(l, deviceDegrees)
+                        withContext(Dispatchers.IO) {
+                            DngCreator(l.chars, forDng).use { dng ->
+                                dng.setOrientation(exifOrientation(rotation))
+                                dng.setDescription("RAWcam ${l.focalMm?.let { "$it mm" } ?: l.label}")
+                                if (location != null) dng.setLocation(location)
+                                saveDngIn(context, folder, name, patch = { fd -> appendXmpToTiff(fd, xmp) }) { out ->
+                                    dng.writeImage(out, image)
+                                }
+                            }
+                        }
+                        names += name
+                        onSaved(i + 1, shots.size)
+                    } finally {
+                        job.consumed.add(image)
+                        image.close()
+                    }
                 }
             }
-            return name
+            return CaptureOutcome(names, folder)
         } finally {
-            pendingRaw.compareAndSet(imageDeferred, null)
-            image?.close()
             thread.handler.post {
-                stillCandidate?.close()
-                stillCandidate = null
-                stillTimestamp = -1L
+                // Lo que quede sin usar (por error o tiempo agotado) se libera.
+                for (d in job.images) {
+                    if (d.isCompleted && !d.isCancelled) {
+                        runCatching { d.getCompleted() }.getOrNull()?.let { img ->
+                            if (job.consumed.add(img)) runCatching { img.close() }
+                        }
+                    } else {
+                        d.cancel()
+                    }
+                }
+                for (c in job.candidates) c.close()
+                job.candidates.clear()
+                if (still === job) still = null
             }
         }
     }
+
+    /**
+     * Tomas del horquillado: la exposición base y, alrededor, los pasos
+     * pedidos (0, −1, +1, −2, +2…). Se varía la velocidad; si llega a su
+     * límite, el resto se pasa al ISO.
+     */
+    private fun bracketShots(b: Bracket): List<Shot> {
+        val l = lens
+        val (e0, i0) = if (settings.exposureFullyAuto && !ownAeReady) {
+            metering.exposureNs to metering.iso
+        } else {
+            resolveExposure()
+        }
+        val expRange = l?.exposureRange
+        val isoRange = l?.isoRange
+        val half = b.count / 2
+        val offsets = listOf(0) + (1..half).flatMap { listOf(-it, it) }
+        return offsets.map { k ->
+            val ev = k * b.stepEv
+            val product = e0.toDouble() * i0 * 2.0.pow(ev)
+            var exposure = e0 * 2.0.pow(ev)
+            if (expRange != null) exposure = exposure.coerceIn(expRange.lower.toDouble(), expRange.upper.toDouble())
+            var iso = product / exposure
+            if (isoRange != null) iso = iso.coerceIn(isoRange.lower.toDouble(), isoRange.upper.toDouble())
+            Shot(exposure.toLong(), iso.roundToInt(), ev)
+        }
+    }
+}
+
+/** Horquillado: número de tomas (3, 5 o 7) y paso en EV. */
+data class Bracket(val count: Int, val stepEv: Double)
+
+/** Una toma: exposición e ISO fijos, o nulos para usar los del ajuste actual. */
+data class Shot(val exposureNs: Long?, val iso: Int?, val evOffset: Double)
+
+/** Ficheros guardados y, en una serie, su carpeta. */
+data class CaptureOutcome(val files: List<String>, val folder: String?)
+
+/** "0EV", "-1EV", "+0,7EV": para nombres de fichero y etiquetas. */
+fun evTag(ev: Double): String {
+    if (kotlin.math.abs(ev) < 0.05) return "0EV"
+    val text = String.format(Locale.ROOT, "%.1f", ev).removeSuffix(".0").replace('.', ',')
+    return (if (ev > 0) "+" else "") + text + "EV"
+}
+
+/** Disparo en curso. Los campos mutables solo se tocan en el hilo de cámara. */
+private class StillJob(n: Int) {
+    val images = List(n) { CompletableDeferred<Image>() }
+    val results = List(n) { CompletableDeferred<TotalCaptureResult>() }
+    val timestamps = LongArray(n) { -1L }
+
+    /** RAW llegados antes de saber a qué toma corresponden. */
+    val candidates = ArrayList<Image>()
+
+    /** Imágenes ya liberadas por el disparo (para no cerrarlas dos veces). */
+    val consumed: MutableSet<Image> =
+        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Image, Boolean>()))
+
+    fun allStarted(): Boolean = timestamps.none { it == -1L }
 }

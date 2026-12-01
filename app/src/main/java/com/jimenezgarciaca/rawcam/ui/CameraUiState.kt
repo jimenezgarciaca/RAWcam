@@ -59,6 +59,18 @@ class CameraUiState {
     /** Sin sonido de obturador. */
     var silent by mutableStateOf(false)
 
+    /** Horquillado: 0 (desactivado), 3, 5 o 7 tomas. */
+    var bracketCount by mutableStateOf(0)
+
+    /** Paso del horquillado en tercios de EV (2, 3 o 6). */
+    var bracketStepThirds by mutableStateOf(3)
+
+    /** Autor para los metadatos (XMP); vacío si no se quiere. */
+    var author by mutableStateOf("")
+
+    /** Guardar la ubicación en el DNG. */
+    var saveLocation by mutableStateOf(false)
+
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
 
@@ -80,6 +92,10 @@ class Prefs(context: Context) {
         state.showLevel = sp.getBoolean("level", true)
         state.showClipping = sp.getBoolean("clipping", true)
         state.silent = sp.getBoolean("silent", false)
+        state.bracketCount = sp.getInt("bracketCount", 0)
+        state.bracketStepThirds = sp.getInt("bracketStepThirds", 3)
+        state.author = sp.getString("author", "") ?: ""
+        state.saveLocation = sp.getBoolean("saveLocation", false)
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
             .getOrDefault(PeakingMode.MANUAL)
         val d = ShotSettings()
@@ -108,6 +124,10 @@ class Prefs(context: Context) {
             .putBoolean("level", state.showLevel)
             .putBoolean("clipping", state.showClipping)
             .putBoolean("silent", state.silent)
+            .putInt("bracketCount", state.bracketCount)
+            .putInt("bracketStepThirds", state.bracketStepThirds)
+            .putString("author", state.author)
+            .putBoolean("saveLocation", state.saveLocation)
             .putString("metering", s.meteringMode.name)
             .putInt("autoIsoMax", s.autoIsoMax)
             .putLong("minShutterNs", s.minShutterNs)

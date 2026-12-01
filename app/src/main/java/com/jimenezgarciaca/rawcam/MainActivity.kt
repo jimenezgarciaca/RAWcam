@@ -11,6 +11,10 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.SystemClock
 import android.media.MediaActionSound
 import android.os.Bundle
 import android.view.KeyEvent
@@ -26,7 +30,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.jimenezgarciaca.rawcam.camera.Bracket
 import com.jimenezgarciaca.rawcam.camera.CameraController
+import com.jimenezgarciaca.rawcam.camera.PhotoMeta
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 import com.jimenezgarciaca.rawcam.camera.discoverLenses
 import com.jimenezgarciaca.rawcam.camera.evLabel
@@ -71,6 +77,26 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     @Volatile
     private var deviceDegrees = 0
 
+    private lateinit var locationManager: LocationManager
+
+    /** Última posición recibida; se usa si tiene menos de 10 minutos. */
+    private var lastLocation: Location? = null
+    private val locationListener = LocationListener { loc -> lastLocation = loc }
+    private var locationActive = false
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            if (granted.values.any { it }) {
+                state.saveLocation = true
+                prefs.save(state)
+                startLocation()
+            } else {
+                state.saveLocation = false
+                prefs.save(state)
+                state.message = "Sin permiso de ubicación: no se guardará el GPS"
+            }
+        }
+
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         state.hasPermission = granted
         if (granted) reopen() else state.message = "Sin permiso de cámara"
@@ -94,6 +120,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onClipping = { v: Boolean -> state.showClipping = v; prefs.save(state) },
             onSilent = { v: Boolean -> state.silent = v; prefs.save(state) },
             onAeLock = ::toggleAeLock,
+            onBracket = { n: Int, thirds: Int ->
+                state.bracketCount = n
+                state.bracketStepThirds = thirds
+                prefs.save(state)
+            },
+            onAuthor = { a: String -> state.author = a; prefs.save(state) },
+            onSaveLocation = ::setSaveLocation,
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
         )
     }
@@ -129,6 +162,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         state.hasPermission = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
         setContent {
@@ -164,6 +198,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
+        startLocation()
         // La cámara se abre cuando el visor entrega su SurfaceTexture.
     }
 
@@ -177,6 +212,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         preview.onPause()
         orientationListener.disable()
         sensorManager.unregisterListener(this)
+        stopLocation()
         prefs.save(state)
         super.onPause()
     }
@@ -250,6 +286,56 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         updatePlanned()
         prefs.save(state)
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun setSaveLocation(on: Boolean) {
+        if (on && !hasLocationPermission()) {
+            locationPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            )
+            return
+        }
+        state.saveLocation = on
+        prefs.save(state)
+        if (on) startLocation() else stopLocation()
+    }
+
+    /** Escucha la posición mientras la app está en primer plano y el GPS activado. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startLocation() {
+        if (!resumed || locationActive || !state.saveLocation || !hasLocationPermission()) return
+        val provider = when {
+            locationManager.hasProvider(LocationManager.FUSED_PROVIDER) &&
+                locationManager.isProviderEnabled(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            else -> null
+        }
+        if (provider == null) {
+            state.message = "Ubicación desactivada en el móvil: no se guardará el GPS"
+            return
+        }
+        locationManager.getLastKnownLocation(provider)?.let { lastLocation = it }
+        locationManager.requestLocationUpdates(provider, 10_000L, 0f, locationListener, mainLooper)
+        locationActive = true
+    }
+
+    private fun stopLocation() {
+        if (!locationActive) return
+        locationManager.removeUpdates(locationListener)
+        locationActive = false
+    }
+
+    /** Posición para el DNG, si está activado y es reciente (menos de 10 minutos). */
+    private fun currentLocation(): Location? {
+        if (!state.saveLocation) return null
+        val loc = lastLocation ?: return null
+        val ageMs = (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000
+        return if (ageMs < 10 * 60_000L) loc else null
     }
 
     /** AE-L: congela la exposición medida. Sin efecto con todo manual. */
@@ -354,13 +440,38 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 state.countdown = 0
                 val exposure = controller.expectedExposureNs()
-                state.busyMessage = if (exposure >= 500_000_000L) "Exponiendo ${shutterLabel(exposure)}…" else "Guardando…"
-                val file = controller.capture(deviceDegrees) {
-                    // Hilo de cámara: sonido y destello al empezar la exposición.
-                    if (!state.silent) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
-                    runOnUiThread { flashViewfinder() }
+                val bracket = if (state.bracketCount >= 3) Bracket(state.bracketCount, state.bracketStepThirds / 3.0) else null
+                state.busyMessage = when {
+                    bracket != null -> "Horquillado de ${bracket.count}…"
+                    exposure >= 500_000_000L -> "Exponiendo ${shutterLabel(exposure)}…"
+                    else -> "Guardando…"
                 }
-                state.message = "Guardado: $file"
+                val lens = state.lens
+                val tags = buildList {
+                    add("RAWcam")
+                    lens?.focalMm?.let { add("RAWcam|objetivo|$it mm") }
+                }
+                val location = currentLocation()
+                val outcome = controller.capture(
+                    deviceDegrees,
+                    bracket,
+                    PhotoMeta(tags, state.author),
+                    location,
+                    onExposureStarted = {
+                        // Hilo de cámara: sonido y destello al empezar la exposición.
+                        if (!state.silent) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
+                        runOnUiThread { flashViewfinder() }
+                    },
+                    onSaved = { done, total ->
+                        if (total > 1) runOnUiThread { state.busyMessage = "Guardando $done de $total…" }
+                    },
+                )
+                val gpsNote = if (state.saveLocation && location == null) " (sin GPS)" else ""
+                state.message = if (outcome.folder != null) {
+                    "Serie guardada en ${outcome.folder}$gpsNote"
+                } else {
+                    "Guardado: ${outcome.files.firstOrNull()}$gpsNote"
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -108,6 +109,9 @@ class CameraActions(
     val onClipping: (Boolean) -> Unit,
     val onSilent: (Boolean) -> Unit,
     val onAeLock: () -> Unit,
+    val onBracket: (count: Int, stepThirds: Int) -> Unit,
+    val onAuthor: (String) -> Unit,
+    val onSaveLocation: (Boolean) -> Unit,
     val onRequestPermission: () -> Unit,
 )
 
@@ -236,6 +240,26 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
             Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
                 ValuesOverlay(state)
             }
+        }
+        // Horquillado activo: se avisa arriba a la izquierda, para no llevarse sorpresas.
+        if (state.bracketCount >= 3 && state.hasPermission) {
+            val step = when (state.bracketStepThirds) {
+                2 -> "0,7"
+                6 -> "2"
+                else -> "1"
+            }
+            Text(
+                "HORQ. ${state.bracketCount} × $step EV",
+                color = Amber,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 8.dp, end = 8.dp, top = if (landscape) 64.dp else 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
         // Selector de objetivo dentro del visor, abajo en el centro.
         if (state.hasPermission) {
@@ -1213,7 +1237,37 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                     Pill(if (t == 0) "No" else "$t s", selected = state.timerSeconds == t) { actions.onTimer(t) }
                 }
             }
+            ChoiceRow("Horquillado") {
+                for (n in listOf(0, 3, 5, 7)) {
+                    Pill(if (n == 0) "No" else "$n tomas", selected = state.bracketCount == n) {
+                        actions.onBracket(n, state.bracketStepThirds)
+                    }
+                }
+            }
+            if (state.bracketCount >= 3) {
+                ChoiceRow("Paso del horquillado") {
+                    for ((thirds, label) in listOf(2 to "0,7 EV", 3 to "1 EV", 6 to "2 EV")) {
+                        Pill(label, selected = state.bracketStepThirds == thirds) {
+                            actions.onBracket(state.bracketCount, thirds)
+                        }
+                    }
+                }
+            }
             SwitchRow("Disparo silencioso", state.silent, actions.onSilent)
+
+            SectionTitle("Metadatos")
+            SwitchRow("Guardar ubicación (GPS)", state.saveLocation, actions.onSaveLocation)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Autor (copyright en el XMP)", color = Color.White, fontSize = 15.sp)
+                OutlinedTextField(
+                    value = state.author,
+                    onValueChange = actions.onAuthor,
+                    singleLine = true,
+                    placeholder = { Text("Sin autor", color = Dim) },
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             SectionTitle("Visor")
             SwitchRow("Rejilla", state.showGrid, actions.onGrid)
