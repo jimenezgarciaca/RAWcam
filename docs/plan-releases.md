@@ -130,7 +130,17 @@ Todo se calcula sobre el RAW del preview, no sobre la imagen procesada: el previ
 
 ## Release 3 — Series, metadatos y flujo con darktable
 
-Estado (1 de diciembre de 2026): hechos y unidos a `main` los ajustes de uso y la disposición en horizontal. Pendiente: horquillado, carpetas por serie, XMP, GPS y logo.
+Estado (1 de diciembre de 2026): escrita en la rama `r3`, pendiente de probar. Los ajustes de uso y la disposición en horizontal ya están en `main`.
+
+Decisiones de implementación:
+
+- Los metadatos (etiquetas, autor y copyright) van dentro del DNG, en un paquete XMP (etiqueta TIFF 700), y no en un fichero `.xmp` aparte: Android solo deja crear ficheros que no son imágenes en Descargas o Documentos, no junto a las fotos. darktable lee el XMP incrustado al importar (etiquetas, metadatos y GPS); comprobado que exiv2, la librería que usa, lo lee bien. DngCreator no permite añadirlo, así que se copia el IFD0 al final del fichero con la entrada nueva.
+
+- darktable no tiene forma de importar grupos desde los metadatos: cada serie lleva la etiqueta `RAWcam|horquillado|<fecha>` y cada toma su desplazamiento (`EV -1`), para filtrarlas en la colección.
+
+- Horquillado en orden 0, −, +, −2, +2…, variando la velocidad; si llega a su límite, el resto va al ISO. Cada serie se guarda en `Imágenes/RAWcam/Serie_<fecha>/`.
+
+- Con medición puntual, la exposición se mide alrededor del punto de enfoque; en los demás modos, tocar solo mueve el enfoque.
 
 Funciones tomadas de una réflex (revisión del 1 de diciembre de 2026): se incluyen las que mejoran la exposición del RAW o el enfoque y son viables con la cámara del Pixel.
 
