@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onEttr = ::applyEttr,
             onPeaking = { m: PeakingMode -> state.peakingMode = m; updatePeaking(); prefs.save(state) },
             onClipping = { v: Boolean -> state.showClipping = v; prefs.save(state) },
+            onSilent = { v: Boolean -> state.silent = v; prefs.save(state) },
+            onAeLock = ::toggleAeLock,
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
         )
     }
@@ -250,8 +252,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         prefs.save(state)
     }
 
+    /** AE-L: congela la exposición medida. Sin efecto con todo manual. */
+    private fun toggleAeLock() {
+        val s = state.settings
+        if (s.exposureFullyManual && !s.aeLocked) {
+            state.message = "AE-L: la exposición ya es manual"
+            return
+        }
+        changeSettings(s.copy(aeLocked = !s.aeLocked))
+    }
+
     private fun changeLens(id: String) {
         if (id == state.lensId) return
+        // Con otro objetivo la medición empieza de nuevo: se suelta el AE-L.
+        if (state.settings.aeLocked) changeSettings(state.settings.copy(aeLocked = false))
         state.lensId = id
         state.readout = null
         prefs.save(state)
@@ -343,7 +357,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 state.busyMessage = if (exposure >= 500_000_000L) "Exponiendo ${shutterLabel(exposure)}…" else "Guardando…"
                 val file = controller.capture(deviceDegrees) {
                     // Hilo de cámara: sonido y destello al empezar la exposición.
-                    shutterSound.play(MediaActionSound.SHUTTER_CLICK)
+                    if (!state.silent) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
                     runOnUiThread { flashViewfinder() }
                 }
                 state.message = "Guardado: $file"

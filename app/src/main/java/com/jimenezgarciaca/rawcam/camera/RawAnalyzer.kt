@@ -33,6 +33,24 @@ class RawStats(
     val lumHeight: Int,
 ) {
     /** Media del verde en un círculo de radio [radius] (fracción del ancho) alrededor de (sx, sy) del sensor. */
+    /** Media ponderada al centro (gaussiana): unas tres cuartas partes del peso en el tercio central. */
+    fun centerWeightedMean(): Float? {
+        var sum = 0.0
+        var weights = 0.0
+        for (cy in 0 until lumHeight) {
+            for (cx in 0 until lumWidth) {
+                val value = lumGrid[cy * lumWidth + cx]
+                if (value < 0f) continue
+                val dx = (cx + 0.5) / lumWidth - 0.5
+                val dy = (cy + 0.5) / lumHeight - 0.5
+                val w = kotlin.math.exp(-(dx * dx + dy * dy) / (2 * 0.2 * 0.2))
+                sum += value * w
+                weights += w
+            }
+        }
+        return if (weights > 0) (sum / weights).toFloat() else null
+    }
+
     fun meanAround(sx: Float, sy: Float, radius: Float): Float? {
         var sum = 0f
         var n = 0

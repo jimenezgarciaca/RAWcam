@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.jimenezgarciaca.rawcam.camera.Lens
+import com.jimenezgarciaca.rawcam.camera.MeteringMode
 import com.jimenezgarciaca.rawcam.camera.RawStats
 import com.jimenezgarciaca.rawcam.camera.Readout
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
@@ -55,6 +56,9 @@ class CameraUiState {
     var peakingMode by mutableStateOf(PeakingMode.MANUAL)
     var showClipping by mutableStateOf(true)
 
+    /** Sin sonido de obturador. */
+    var silent by mutableStateOf(false)
+
     /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
 
@@ -75,6 +79,7 @@ class Prefs(context: Context) {
         state.showGrid = sp.getBoolean("grid", true)
         state.showLevel = sp.getBoolean("level", true)
         state.showClipping = sp.getBoolean("clipping", true)
+        state.silent = sp.getBoolean("silent", false)
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
             .getOrDefault(PeakingMode.MANUAL)
         val d = ShotSettings()
@@ -86,6 +91,10 @@ class Prefs(context: Context) {
             evSteps = sp.getInt("evSteps", d.evSteps),
             focusAuto = sp.getBoolean("focusAuto", d.focusAuto),
             focusDiopters = sp.getFloat("focusDiopters", d.focusDiopters),
+            meteringMode = runCatching { MeteringMode.valueOf(sp.getString("metering", null) ?: "AVERAGE") }
+                .getOrDefault(MeteringMode.AVERAGE),
+            autoIsoMax = sp.getInt("autoIsoMax", d.autoIsoMax),
+            minShutterNs = sp.getLong("minShutterNs", d.minShutterNs),
         )
     }
 
@@ -98,6 +107,10 @@ class Prefs(context: Context) {
             .putBoolean("grid", state.showGrid)
             .putBoolean("level", state.showLevel)
             .putBoolean("clipping", state.showClipping)
+            .putBoolean("silent", state.silent)
+            .putString("metering", s.meteringMode.name)
+            .putInt("autoIsoMax", s.autoIsoMax)
+            .putLong("minShutterNs", s.minShutterNs)
             .putString("peaking", state.peakingMode.name)
             .putBoolean("shutterAuto", s.shutterAuto)
             .putLong("exposureNs", s.exposureNs)

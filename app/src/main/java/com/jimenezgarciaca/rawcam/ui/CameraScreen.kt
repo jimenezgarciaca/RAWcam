@@ -11,6 +11,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -27,6 +30,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.jimenezgarciaca.rawcam.camera.MeteringMode
 import com.jimenezgarciaca.rawcam.camera.RawAnalyzer
 import com.jimenezgarciaca.rawcam.camera.RawStats
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
@@ -100,6 +106,8 @@ class CameraActions(
     val onEttr: () -> Unit,
     val onPeaking: (PeakingMode) -> Unit,
     val onClipping: (Boolean) -> Unit,
+    val onSilent: (Boolean) -> Unit,
+    val onAeLock: () -> Unit,
     val onRequestPermission: () -> Unit,
 )
 
@@ -522,6 +530,8 @@ private fun valueItems(state: CameraUiState): List<ValueItem> {
         deviation <= -0.3 -> "SUBEXP. " + String.format(Locale.ROOT, "%.1f", deviation).replace('.', ',')
         else -> null
     }
+    // Con AE-L, lo automático muestra el bloqueo en vez de AUTO.
+    val autoTag = if (s.aeLocked) "AE-L" else "AUTO"
     val shutterWarn = s.shutterAuto && deviationText != null
     val isoWarn = s.isoAuto && deviationText != null
     return listOf(
@@ -536,7 +546,7 @@ private fun valueItems(state: CameraUiState): List<ValueItem> {
         ValueItem(
             Panel.SHUTTER,
             exposure?.let { shutterLabel(it) } ?: "—",
-            if (s.shutterAuto) deviationText ?: "EXP. · AUTO" else "EXPOSICIÓN",
+            if (s.shutterAuto) deviationText ?: "EXP. · $autoTag" else "EXPOSICIÓN",
             "EXP.",
             if (shutterWarn) Amber else Color.White,
             if (shutterWarn) Amber else Dim,
@@ -544,7 +554,7 @@ private fun valueItems(state: CameraUiState): List<ValueItem> {
         ValueItem(
             Panel.ISO,
             iso?.toString() ?: "—",
-            if (s.isoAuto) deviationText ?: "ISO · AUTO" else "ISO",
+            if (s.isoAuto) deviationText ?: "ISO · $autoTag" else "ISO",
             "ISO",
             if (digital || isoWarn) Amber else Color.White,
             if (isoWarn) Amber else Dim,
@@ -601,7 +611,7 @@ private fun ValuesRow(state: CameraUiState) {
     }
 }
 
-/** Botones de parámetro en columna (horizontal), más ETTR al final. */
+/** Botones de parámetro en columna (horizontal), más ETTR y AE-L al final. */
 @Composable
 private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -610,6 +620,7 @@ private fun PanelButtons(state: CameraUiState, actions: CameraActions, modifier:
             PanelButton(item.button, selected, Modifier.weight(1f)) { state.togglePanel(item.panel) }
         }
         PanelButton("ETTR", false, Modifier.weight(1f), onClick = actions.onEttr)
+        PanelButton("AE-L", state.settings.aeLocked, Modifier.weight(1f), onClick = actions.onAeLock)
     }
 }
 
@@ -1064,14 +1075,19 @@ private fun LensSelector(state: CameraUiState, actions: CameraActions, compact: 
             val selected = lens.id == state.lensId
             Box(
                 Modifier
-                    .size(if (compact) 38.dp else 44.dp)
-                    .clip(CircleShape)
+                    .height(if (compact) 38.dp else 44.dp)
+                    .widthIn(min = if (compact) 38.dp else 44.dp)
+                    .clip(RoundedCornerShape(50))
                     .background(if (selected) Color.White else Color.Transparent)
-                    .clickable(enabled = !busy) { actions.onLens(lens.id) },
+                    .clickable(enabled = !busy) { actions.onLens(lens.id) }
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    lens.label,
+                    // Focal equivalente, como en una réflex: 13, 24 y 49 mm.
+                    lens.focalMm?.let { "$it mm" } ?: lens.label,
+                    maxLines = 1,
+                    softWrap = false,
                     color = if (selected) Color.Black else Color.White,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
@@ -1108,13 +1124,44 @@ private fun BottomRow(state: CameraUiState, actions: CameraActions) {
             .padding(horizontal = 14.dp),
     ) {
         Box(Modifier.align(Alignment.CenterStart)) { FrontButton(state, actions) }
+        // AE-L junto al disparador, donde cae el pulgar.
+        Box(Modifier.align(Alignment.Center).offset(x = (-92).dp)) {
+            Pill("AE-L", selected = state.settings.aeLocked, color = Color.White, onClick = actions.onAeLock)
+        }
         Box(Modifier.align(Alignment.Center)) { ShutterButton(state, actions) }
         Box(Modifier.align(Alignment.CenterEnd)) { RoundButton("☰", "Ajustes") { state.showSettings = true } }
     }
 }
 
+/** Fila de ajustes: título y, debajo, las opciones (desplazables si no caben). */
+@Composable
+private fun ChoiceRow(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, color = Color.White, fontSize = 15.sp)
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text.uppercase(), color = Amber, fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+}
+
 @Composable
 private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
+    val s = state.settings
+    val analog = state.lens?.maxAnalogIso
     Box(
         Modifier
             .fillMaxSize()
@@ -1124,39 +1171,60 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .background(Color(0xFF1C1C1E))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Ajustes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Temporizador", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Ajustes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Pill("Cerrar", selected = true) { state.showSettings = false }
+            }
+
+            SectionTitle("Exposición automática")
+            ChoiceRow("Medición") {
+                for (m in MeteringMode.entries) {
+                    Pill(m.label, selected = s.meteringMode == m) { actions.onSettings(state.settings.copy(meteringMode = m)) }
+                }
+            }
+            ChoiceRow("ISO automático hasta") {
+                val options = listOf(0 to (analog?.toString() ?: "Analógico"), 1600 to "1600", 3200 to "3200", -1 to "Sin límite")
+                for ((v, label) in options) {
+                    Pill(label, selected = s.autoIsoMax == v) { actions.onSettings(state.settings.copy(autoIsoMax = v)) }
+                }
+            }
+            ChoiceRow("Velocidad mínima a pulso") {
+                for (d in listOf(30, 60, 125, 250)) {
+                    val ns = 1_000_000_000L / d
+                    Pill("1/$d", selected = kotlin.math.abs(s.minShutterNs - ns) < ns / 20) {
+                        actions.onSettings(state.settings.copy(minShutterNs = ns))
+                    }
+                }
+            }
+
+            SectionTitle("Disparo")
+            ChoiceRow("Temporizador") {
                 for (t in listOf(0, 2, 10)) {
                     Pill(if (t == 0) "No" else "$t s", selected = state.timerSeconds == t) { actions.onTimer(t) }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Rejilla", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Switch(checked = state.showGrid, onCheckedChange = actions.onGrid)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Nivel", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Switch(checked = state.showLevel, onCheckedChange = actions.onLevel)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Focus peaking", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            SwitchRow("Disparo silencioso", state.silent, actions.onSilent)
+
+            SectionTitle("Visor")
+            SwitchRow("Rejilla", state.showGrid, actions.onGrid)
+            SwitchRow("Nivel", state.showLevel, actions.onLevel)
+            SwitchRow("Aviso de quemado (RAW)", state.showClipping, actions.onClipping)
+            ChoiceRow("Focus peaking") {
                 for (m in PeakingMode.entries) {
                     Pill(m.label, selected = state.peakingMode == m) { actions.onPeaking(m) }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Aviso de quemado (RAW)", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Switch(checked = state.showClipping, onCheckedChange = actions.onClipping)
-            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Diagnóstico de la cámara", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Pill("Abrir", selected = false) {
@@ -1164,7 +1232,6 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                     actions.onDiagnostics()
                 }
             }
-            Pill("Cerrar", selected = true) { state.showSettings = false }
         }
     }
 }

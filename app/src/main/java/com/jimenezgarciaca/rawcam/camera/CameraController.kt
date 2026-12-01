@@ -53,8 +53,8 @@ private const val PREVIEW_FRAME_NS = 33_333_333L
  */
 private const val TARGET_MEAN = 0.10
 
-/** Velocidad más lenta antes de subir el ISO por encima del analógico (1/60 s). */
-private const val HANDHELD_SHUTTER_NS = 16_666_666L
+/** Margen hasta la saturación que deja la medición de altas luces. */
+private const val HIGHLIGHT_MARGIN_EV = 0.5
 
 /** Velocidad más lenta que elige la exposición automática (1/15 s). */
 private const val SLOWEST_AUTO_SHUTTER_NS = 66_666_666L
@@ -244,24 +244,33 @@ class CameraController(private val context: Context) {
         callback(stats)
     }
 
-    /** Media del verde a medir: alrededor del punto elegido por el usuario o de toda la imagen. */
-    private fun meteringMean(l: Lens, stats: RawStats): Float {
-        if (!focusChosen) return stats.meanFraction
+    /** Punto de enfoque en coordenadas del sensor (0-1). */
+    private fun focusPointOnSensor(l: Lens): Pair<Float, Float> {
         val (u, v) = focusPoint
         val x = if (l.isFront) 1f - u else u
-        val (sx, sy) = when (l.sensorOrientation) {
+        return when (l.sensorOrientation) {
             90 -> v to 1f - x
             180 -> 1f - x to 1f - v
             270 -> 1f - v to x
             else -> x to v
         }
-        return stats.meanAround(sx, sy, radius = 0.1f) ?: stats.meanFraction
+    }
+
+    /** Media del verde a medir según el modo de medición (salvo el de altas luces). */
+    private fun meteringMean(l: Lens, stats: RawStats, mode: MeteringMode): Float = when (mode) {
+        MeteringMode.CENTER -> stats.centerWeightedMean() ?: stats.meanFraction
+        MeteringMode.SPOT -> {
+            val (sx, sy) = focusPointOnSensor(l)
+            stats.meanAround(sx, sy, radius = 0.06f) ?: stats.meanFraction
+        }
+        else -> stats.meanFraction
     }
 
     /**
      * Exposición automática propia (y medición en vivo con exposición
-     * parcialmente manual): ajusta la exposición × ISO para que la media del
-     * verde del RAW quede en [TARGET_MEAN], corregida por la compensación.
+     * parcialmente manual). Según el modo, lleva la media del verde del RAW a
+     * [TARGET_MEAN] o el 0,1 % más brillante a [HIGHLIGHT_MARGIN_EV] de la
+     * saturación, corregido por la compensación. Con AE-L no cambia nada.
      */
     private fun updateLiveMetering(stats: RawStats) {
         val s = settings
@@ -273,12 +282,21 @@ class CameraController(private val context: Context) {
             startPreview()
             return
         }
+        if (s.aeLocked) return
         val stepEv = l.chars.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
         val comp = 2.0.pow(s.evSteps * stepEv)
-        val mean = meteringMean(l, stats).coerceAtLeast(0.002f)
         val product = frameProducts[stats.timestamp] ?: lastFrameProduct ?: return
-        // Exposición × ISO "neutra" (sin compensación) que llevaría la media al objetivo.
-        val needed = product / comp * TARGET_MEAN / mean
+        // Exposición × ISO "neutra" (sin compensación) que pide la medición.
+        val headroom = stats.headroomEv
+        val needed = when {
+            s.meteringMode == MeteringMode.HIGHLIGHTS && stats.clippedFraction > 0.0005f -> product / 2.0 / comp
+            s.meteringMode == MeteringMode.HIGHLIGHTS && headroom != null ->
+                product * 2.0.pow(headroom - HIGHLIGHT_MARGIN_EV) / comp
+            else -> {
+                val mean = meteringMean(l, stats, s.meteringMode).coerceAtLeast(0.002f)
+                product / comp * TARGET_MEAN / mean
+            }
+        }
         val current = metering.exposureNs.toDouble() * metering.iso
         val diffEv = log2(needed / current)
         if (kotlin.math.abs(diffEv) < 0.1) return
@@ -387,8 +405,8 @@ class CameraController(private val context: Context) {
     /**
      * Mueve el punto de enfoque a (u, v), en coordenadas 0-1 del visor tal como
      * se ve. Con [lock] enfoca una vez y lo deja fijo; si no, el enfoque
-     * continuo sigue trabajando sobre ese punto. Si la exposición es
-     * automática, también se mide ahí. Devuelve falso si no se puede.
+     * continuo sigue trabajando sobre ese punto. Con medición puntual,
+     * la exposición también se mide ahí. Devuelve falso si no se puede.
      */
     fun setFocusPoint(u: Float, v: Float, lock: Boolean): Boolean {
         if (!settings.focusAuto || !supportsFocusPoint()) return false
@@ -458,23 +476,37 @@ class CameraController(private val context: Context) {
         val product = m.exposureNs.toDouble() * m.iso * 2.0.pow(s.evSteps * stepEv)
         var exposure: Double
         var iso: Double
+        val isoMin = isoRange?.lower?.toDouble() ?: 100.0
+        val isoMax = isoRange?.upper?.toDouble() ?: 3200.0
+        val analog = (l?.maxAnalogIso ?: isoRange?.upper)?.toDouble() ?: 800.0
+        // Techo del ISO automático elegido en Ajustes.
+        val isoCap = when (s.autoIsoMax) {
+            0 -> analog
+            -1 -> isoMax
+            else -> s.autoIsoMax.toDouble().coerceAtMost(isoMax)
+        }.coerceAtLeast(isoMin)
         if (s.exposureFullyAuto) {
-            // Programa: ISO mínimo hasta 1/60 s; después ISO hasta el máximo analógico;
-            // después velocidad hasta 1/15 s; por último, ISO digital.
-            val isoMin = isoRange?.lower?.toDouble() ?: 100.0
-            val analog = (l?.maxAnalogIso ?: isoRange?.upper)?.toDouble() ?: 800.0
-            exposure = (product / isoMin).coerceAtMost(HANDHELD_SHUTTER_NS.toDouble())
+            // Programa: ISO mínimo hasta la velocidad mínima a pulso; después ISO
+            // hasta el analógico; después velocidad hasta 1/15 s; después ISO
+            // digital hasta el techo; por último, velocidades más lentas.
+            val handheld = s.minShutterNs.toDouble()
+            exposure = (product / isoMin).coerceAtMost(handheld)
             iso = product / exposure
-            if (iso > analog) {
-                exposure = (product / analog).coerceIn(HANDHELD_SHUTTER_NS.toDouble(), SLOWEST_AUTO_SHUTTER_NS.toDouble())
+            val firstCap = minOf(analog, isoCap)
+            if (iso > firstCap) {
+                exposure = (product / firstCap).coerceIn(handheld, maxOf(handheld, SLOWEST_AUTO_SHUTTER_NS.toDouble()))
                 iso = product / exposure
+            }
+            if (iso > isoCap) {
+                exposure = product / isoCap
+                iso = isoCap
             }
         } else {
             exposure = if (s.shutterAuto) product / s.iso else s.exposureNs.toDouble()
             iso = s.iso.toDouble()
         }
         if (expRange != null) exposure = exposure.coerceIn(expRange.lower.toDouble(), expRange.upper.toDouble())
-        if (s.isoAuto && !s.exposureFullyAuto) iso = product / exposure
+        if (s.isoAuto && !s.exposureFullyAuto) iso = (product / exposure).coerceAtMost(isoCap)
         if (isoRange != null) iso = iso.coerceIn(isoRange.lower.toDouble(), isoRange.upper.toDouble())
         if (forPreview && exposure > PREVIEW_MAX_EXPOSURE_NS) {
             iso *= exposure / PREVIEW_MAX_EXPOSURE_NS

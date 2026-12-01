@@ -22,6 +22,8 @@ data class Lens(
     val chars: CameraCharacteristics,
     /** Características de la cámara lógica: las zonas de enfoque y medición usan su área activa. */
     val logicalChars: CameraCharacteristics,
+    /** Focal equivalente en 35 mm, redondeada; nula si la cámara no la da. */
+    val focalMm: Int? = null,
 ) {
     val isFront: Boolean get() = chars.get(CC.LENS_FACING) == CM.LENS_FACING_FRONT
     val sensorOrientation: Int get() = chars.get(CC.SENSOR_ORIENTATION) ?: 90
@@ -86,6 +88,7 @@ fun discoverLenses(manager: CameraManager): List<Lens> {
                 physicalId = physical,
                 chars = c,
                 logicalChars = backChars,
+                focalMm = equivalentFocal(c)?.let { kotlin.math.round(it).toInt() },
             )
         }
     }

@@ -17,9 +17,31 @@ data class ShotSettings(
     val evSteps: Int = 0,
     val focusAuto: Boolean = true,
     val focusDiopters: Float = 0f,
+    val meteringMode: MeteringMode = MeteringMode.AVERAGE,
+    /** ISO máximo que usa lo automático: 0 es el máximo analógico; -1, sin límite. */
+    val autoIsoMax: Int = 0,
+    /** Velocidad más lenta antes de subir el ISO en automático. */
+    val minShutterNs: Long = 16_666_666L,
+    /** Exposición bloqueada (AE-L): la medición deja de actualizarse. */
+    val aeLocked: Boolean = false,
 ) {
     val exposureFullyAuto: Boolean get() = shutterAuto && isoAuto
     val exposureFullyManual: Boolean get() = !shutterAuto && !isoAuto
+}
+
+/** Cómo se mide la exposición automática sobre el RAW. */
+enum class MeteringMode(val label: String) {
+    /** Media de toda la imagen. */
+    AVERAGE("Media"),
+
+    /** Media con más peso en el centro. */
+    CENTER("Centro"),
+
+    /** Zona pequeña alrededor del punto de enfoque (el centro si no se ha elegido). */
+    SPOT("Puntual"),
+
+    /** Lleva las luces cerca de la saturación: un ETTR continuo. */
+    HIGHLIGHTS("Luces"),
 }
 
 /** Última exposición medida por el AE. */
