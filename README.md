@@ -1,6 +1,6 @@
 # RAWcam
 
-App de cámara manual para Pixel 8, orientada a capturar RAW (DNG) para editar en darktable. El plan por releases está en `docs/plan-releases.md`.
+App de cámara manual para Pixel 8, orientada a capturar RAW (DNG) para editar en darktable.
 
 ## Estado: release 1 en desarrollo
 
