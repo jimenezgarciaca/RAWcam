@@ -38,8 +38,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Compilar APK de depuración
-        run: ./gradlew --no-daemon assembleDebug
+      - name: Pruebas unitarias y APK de depuración
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
   # main (o ejecución manual): compila el APK release firmado con la clave de
   # los secretos y lo publica en la release "ultima".
@@ -84,6 +84,9 @@ jobs:
             exit 1
           fi
           echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/rawcam.jks"
+
+      - name: Pruebas unitarias
+        run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Compilar APK firmado
         env:

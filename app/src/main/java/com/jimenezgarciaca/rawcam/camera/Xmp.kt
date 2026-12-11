@@ -11,7 +11,24 @@ data class PhotoMeta(
     /** Etiquetas jerárquicas, con "|" entre niveles (p. ej. "RAWcam|objetivo|24 mm"). */
     val tags: List<String>,
     val author: String?,
+    /** Datos de la toma que el DNG no guarda y la revisión enseña. */
+    val shot: ShotXmp? = null,
 )
+
+/** Datos de la toma en el espacio de nombres propio de RAWcam. */
+data class ShotXmp(
+    /** Compensación de exposición en EV; nula con exposición manual. */
+    val evCompensation: Double?,
+    /** Modo de medición; nulo con exposición manual. */
+    val metering: String?,
+    /** Distancia de enfoque en metros; infinita con el foco a infinito; nula si no se sabe. */
+    val focusMeters: Double?,
+)
+
+/** Espacio de nombres XMP de RAWcam. */
+const val RAWCAM_XMP_NS = "https://github.com/jimenezgarciaca/rawcam/ns/1.0/"
+
+private fun xmpNumber(v: Double): String = String.format(java.util.Locale.ROOT, "%.2f", v)
 
 private fun xmlEscape(s: String): String = buildString {
     for (c in s) {
@@ -46,6 +63,15 @@ fun buildXmp(meta: PhotoMeta): ByteArray {
     sb.append("    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n")
     sb.append("    xmlns:lr=\"http://ns.adobe.com/lightroom/1.0/\"\n")
     sb.append("    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n")
+    sb.append("    xmlns:rawcam=\"").append(RAWCAM_XMP_NS).append("\"\n")
+    meta.shot?.let { shot ->
+        shot.evCompensation?.let { sb.append("    rawcam:ExposureCompensation=\"").append(xmpNumber(it)).append("\"\n") }
+        shot.metering?.let { sb.append("    rawcam:Metering=\"").append(xmlEscape(it)).append("\"\n") }
+        shot.focusMeters?.let {
+            val text = if (it.isInfinite()) "inf" else xmpNumber(it)
+            sb.append("    rawcam:FocusDistance=\"").append(text).append("\"\n")
+        }
+    }
     sb.append("    xmp:CreatorTool=\"RAWcam\">\n")
     if (flat.isNotEmpty()) {
         sb.append("   <dc:subject><rdf:Bag>\n")
