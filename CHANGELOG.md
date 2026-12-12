@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.4.1
+
+- Revisión tras disparar de 2, 4 u 8 s, hasta tocar o desactivada; 4 s por defecto en instalaciones nuevas.
+
 ## 0.4.0
 
 - Revisión tras disparar (2 s por defecto, también "hasta tocar" o desactivada): la foto revelada desde el DNG con su histograma del RAW y el quemado parpadeando; "Repetir" borra la toma o la serie.

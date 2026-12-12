@@ -101,7 +101,7 @@ class CameraUiState {
 
     /** Miniatura y dirección de la última foto (en una serie, la toma base). */
     /** Revisión tras disparar: 0 no, segundos, o [REVIEW_UNTIL_TAP]. */
-    var reviewSeconds by mutableStateOf(2)
+    var reviewSeconds by mutableStateOf(REVIEW_DEFAULT)
 
     /** Revisión rápida en curso sobre el visor. */
     var quickReview by mutableStateOf<QuickReview?>(null)
@@ -139,7 +139,7 @@ class Prefs(context: Context) {
         state.stackCount = sp.getInt("stackCount", 0).coerceAtMost(8)
         state.darkFrame = sp.getBoolean("darkFrame", false)
         state.nightMode = sp.getBoolean("nightMode", false)
-        state.reviewSeconds = sp.getInt("reviewSeconds", 2).let { if (it == 0 || it == 2 || it == REVIEW_UNTIL_TAP) it else 2 }
+        state.reviewSeconds = sp.getInt("reviewSeconds", REVIEW_DEFAULT).let { if (it in REVIEW_OPTIONS) it else REVIEW_DEFAULT }
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
             .getOrDefault(PeakingMode.MANUAL)
         val d = ShotSettings()
@@ -203,6 +203,10 @@ data class DarkPending(
 
 /** Revisión tras disparar hasta que se toque la pantalla. */
 const val REVIEW_UNTIL_TAP = -1
+
+/** Duraciones de la revisión tras disparar, en segundos (0: desactivada). */
+val REVIEW_OPTIONS = listOf(0, 2, 4, 8, REVIEW_UNTIL_TAP)
+const val REVIEW_DEFAULT = 4
 
 /**
  * Revisión rápida de la última toma o serie: la imagen del visor al

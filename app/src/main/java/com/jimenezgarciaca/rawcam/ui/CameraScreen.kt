@@ -1616,7 +1616,12 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             SwitchRow("Disparo silencioso", state.silent, actions.onSilent)
 
             ChoiceRow("Revisión tras disparar") {
-                for ((v, label) in listOf(0 to "No", 2 to "2 s", REVIEW_UNTIL_TAP to "Hasta tocar")) {
+                for (v in REVIEW_OPTIONS) {
+                    val label = when (v) {
+                        0 -> "No"
+                        REVIEW_UNTIL_TAP -> "Hasta tocar"
+                        else -> "$v s"
+                    }
                     Pill(label, selected = state.reviewSeconds == v) { actions.onReviewSeconds(v) }
                 }
             }
