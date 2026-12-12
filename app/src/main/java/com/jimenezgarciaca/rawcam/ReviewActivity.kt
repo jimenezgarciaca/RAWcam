@@ -45,7 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +83,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.jimenezgarciaca.rawcam.camera.RawAnalyzer
+import com.jimenezgarciaca.rawcam.ui.Accent
+import com.jimenezgarciaca.rawcam.ui.AccentContainer
+import com.jimenezgarciaca.rawcam.ui.Danger
+import com.jimenezgarciaca.rawcam.ui.DangerText
+import com.jimenezgarciaca.rawcam.ui.Glyph
+import com.jimenezgarciaca.rawcam.ui.GlyphIcon
+import com.jimenezgarciaca.rawcam.ui.OnAccent
+import com.jimenezgarciaca.rawcam.ui.OnAccentContainer
 import com.jimenezgarciaca.rawcam.review.EntryKind
 import com.jimenezgarciaca.rawcam.review.LoadedPhoto
 import com.jimenezgarciaca.rawcam.review.PhotoEntry
@@ -101,10 +109,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Amber = Color(0xFFFFB300)
-private val Dim = Color(0xFFBDBDBD)
-private val Danger = Color(0xFFE5484D)
-private val DangerText = Color(0xFFFF8A8E)
+private val Dim = Color(0xFFCAC4D0)
 private val ChannelColors = listOf(Color(0xFFFF6B6B), Color(0xFF7CDB7C), Color(0xFF6CB4FF))
 private const val INFO_MODES = 3
 
@@ -129,7 +134,7 @@ class ReviewActivity : ComponentActivity() {
         val prefs = getSharedPreferences("rawcam", Context.MODE_PRIVATE)
         model.infoMode = prefs.getInt("reviewInfo", 2).coerceIn(0, INFO_MODES - 1)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = dynamicDarkColorScheme(this)) {
                 ReviewScreen(
                     model,
                     onBack = ::finish,
@@ -217,7 +222,7 @@ private fun ReviewScreen(model: ReviewModel, onBack: () -> Unit, onInfo: () -> U
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Todavía no hay fotos de RAWcam", color = Color.White, fontSize = 16.sp)
                 Spacer(Modifier.height(16.dp))
-                ActionButton("Volver a la cámara", Modifier.width(220.dp).height(48.dp), onClick = onBack)
+                ActionButton("Volver a la cámara", Modifier.width(220.dp).height(48.dp), selected = true, onClick = onBack)
             }
         } else {
             val pager = rememberPagerState { model.entries.size }
@@ -326,8 +331,8 @@ private fun EntryPage(
         }
         val buttons: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton("INFO ${infoMode + 1}/$INFO_MODES", Modifier.weight(1f).fillMaxHeight(), selected = true, onClick = onInfo)
-                ActionButton("Borrar", Modifier.weight(1f).fillMaxHeight(), onClick = onDelete)
+                ActionButton("INFO ${infoMode + 1}/$INFO_MODES", Modifier.weight(1f).fillMaxHeight(), selected = true, glyph = Glyph.INFO, onClick = onInfo)
+                ActionButton("Borrar", Modifier.weight(1f).fillMaxHeight(), danger = true, outlined = true, glyph = Glyph.DELETE, onClick = onDelete)
             }
             Text(
                 "Desliza para pasar de foto · doble toque: 100 %",
@@ -374,14 +379,7 @@ private fun TopBar(title: String, position: Int, total: Int, onBack: () -> Unit,
                 .semantics { contentDescription = "Volver a la cámara" },
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.size(22.dp)) {
-                val p = Path().apply {
-                    moveTo(size.width * 0.62f, size.height * 0.2f)
-                    lineTo(size.width * 0.32f, size.height * 0.5f)
-                    lineTo(size.width * 0.62f, size.height * 0.8f)
-                }
-                drawPath(p, Color.White, style = Stroke(width = 1.8.dp.toPx()))
-            }
+            GlyphIcon(Glyph.BACK, Color.White)
         }
         Text(title, color = Dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
         Text("$position / $total", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(end = 8.dp))
@@ -501,14 +499,14 @@ private fun PhotoView(photo: LoadedPhoto?, error: String?, showBasic: Boolean, o
                 }
                 Text(
                     "100 %",
-                    color = Color.Black,
+                    color = OnAccent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Amber)
+                        .background(Accent)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
@@ -548,6 +546,7 @@ private fun SeriesStrip(entry: PhotoEntry, selected: Int, onSelect: (Int) -> Uni
     val context = LocalContext.current
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         itemsIndexed(entry.all, key = { _, f -> f.id }) { i, f ->
+            val accent = Accent
             val thumb by produceState<ImageBitmap?>(null, f.id) {
                 value = withContext(Dispatchers.IO) {
                     runCatching { context.contentResolver.loadThumbnail(f.uri(), Size(144, 144), null).asImageBitmap() }.getOrNull()
@@ -566,13 +565,13 @@ private fun SeriesStrip(entry: PhotoEntry, selected: Int, onSelect: (Int) -> Uni
                         .size(52.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF2A2A2A))
-                        .border(if (isSelected) 2.dp else 0.dp, if (isSelected) Amber else Color.Transparent, RoundedCornerShape(8.dp)),
+                        .border(if (isSelected) 2.dp else 0.dp, if (isSelected) accent else Color.Transparent, RoundedCornerShape(8.dp)),
                 ) {
                     thumb?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                 }
                 Text(
                     label,
-                    color = if (isSelected) Amber else Dim,
+                    color = if (isSelected) accent else Dim,
                     fontSize = 11.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                 )
@@ -678,8 +677,8 @@ private fun DeleteSheet(entry: PhotoEntry, shown: PhotoFile, onCancel: () -> Uni
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(Color(0xFF1C1D20))
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -717,6 +716,10 @@ private fun DeleteSheet(entry: PhotoEntry, shown: PhotoFile, onCancel: () -> Uni
     }
 }
 
+/**
+ * Botón de Material 3: tonal con el color dinámico ([selected]), de
+ * contorno ([outlined]) o de texto ([plain]); el de borrar, en rojo.
+ */
 @Composable
 private fun ActionButton(
     text: String,
@@ -724,37 +727,34 @@ private fun ActionButton(
     selected: Boolean = false,
     danger: Boolean = false,
     plain: Boolean = false,
+    outlined: Boolean = false,
+    glyph: Glyph? = null,
     onClick: () -> Unit,
 ) {
-    val border = when {
-        danger -> Danger
-        selected -> Amber
-        else -> Color.Transparent
-    }
+    val shape = RoundedCornerShape(50)
     val background = when {
-        plain -> Color.Transparent
-        danger -> Color(0x2EE5484D)
-        selected -> Color(0x33FFB300)
-        else -> Color(0x29FFFFFF)
+        plain || outlined -> Color.Transparent
+        selected -> AccentContainer
+        danger -> Color(0x33E5484D)
+        else -> Color(0x1FFFFFFF)
     }
-    Box(
+    val fg = when {
+        danger -> DangerText
+        selected -> OnAccentContainer
+        plain -> Accent
+        else -> Color.White
+    }
+    Row(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(background)
-            .border(if (danger || selected) 1.5.dp else 0.dp, border, RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
+            .border(1.dp, if (outlined) Color(0x4DFFFFFF) else Color.Transparent, shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        Text(
-            text,
-            color = when {
-                danger -> DangerText
-                selected -> Amber
-                plain -> Dim
-                else -> Color.White
-            },
-            fontSize = 14.sp,
-            fontWeight = if (danger || selected) FontWeight.Bold else FontWeight.Medium,
-        )
+        glyph?.let { GlyphIcon(it, fg, 18.dp) }
+        Text(text, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

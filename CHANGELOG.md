@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.5.0
+
+- Material You: color dinámico del sistema en lo seleccionado (objetivo, botón abierto, rueda, AUTO, INFO, miniatura) en lugar del ámbar; chips, botón segmentado, hoja de ajustes y botones de Material 3; iconos en lugar de símbolos de texto. El negro alrededor de la imagen se mantiene. El ámbar queda para los avisos y el rojo para el quemado y el borrado.
+
 ## 0.4.1
 
 - Revisión tras disparar de 2, 4 u 8 s, hasta tocar o desactivada; 4 s por defecto en instalaciones nuevas.
