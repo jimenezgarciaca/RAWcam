@@ -100,6 +100,12 @@ class CameraUiState {
     var halfPressed by mutableStateOf(false)
 
     /** Miniatura y dirección de la última foto (en una serie, la toma base). */
+    /** Revisión tras disparar: 0 no, segundos, o [REVIEW_UNTIL_TAP]. */
+    var reviewSeconds by mutableStateOf(2)
+
+    /** Revisión rápida en curso sobre el visor. */
+    var quickReview by mutableStateOf<QuickReview?>(null)
+
     var lastThumb by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     var lastUri by mutableStateOf<android.net.Uri?>(null)
 
@@ -133,6 +139,7 @@ class Prefs(context: Context) {
         state.stackCount = sp.getInt("stackCount", 0).coerceAtMost(8)
         state.darkFrame = sp.getBoolean("darkFrame", false)
         state.nightMode = sp.getBoolean("nightMode", false)
+        state.reviewSeconds = sp.getInt("reviewSeconds", 2).let { if (it == 0 || it == 2 || it == REVIEW_UNTIL_TAP) it else 2 }
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
             .getOrDefault(PeakingMode.MANUAL)
         val d = ShotSettings()
@@ -169,6 +176,7 @@ class Prefs(context: Context) {
             .putInt("stackCount", state.stackCount)
             .putBoolean("darkFrame", state.darkFrame)
             .putBoolean("nightMode", state.nightMode)
+            .putInt("reviewSeconds", state.reviewSeconds)
             .putString("metering", s.meteringMode.name)
             .putInt("autoIsoMax", s.autoIsoMax)
             .putLong("minShutterNs", s.minShutterNs)
@@ -192,3 +200,21 @@ data class DarkPending(
     val baseName: String,
     val lensId: String?,
 )
+
+/** Revisión tras disparar hasta que se toque la pantalla. */
+const val REVIEW_UNTIL_TAP = -1
+
+/**
+ * Revisión rápida de la última toma o serie: la imagen del visor al
+ * disparar hasta que el DNG está revelado, y después la foto con sus datos.
+ */
+class QuickReview(
+    val uris: List<android.net.Uri>,
+    val snapshot: androidx.compose.ui.graphics.ImageBitmap?,
+    val isSeries: Boolean,
+    /** Duración en segundos, o [REVIEW_UNTIL_TAP]. */
+    val seconds: Int,
+) {
+    var photo by mutableStateOf<com.jimenezgarciaca.rawcam.review.LoadedPhoto?>(null)
+    var failed by mutableStateOf(false)
+}

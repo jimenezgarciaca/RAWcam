@@ -100,6 +100,8 @@ import com.jimenezgarciaca.rawcam.camera.isMajorShutter
 import com.jimenezgarciaca.rawcam.camera.isoDialValues
 import com.jimenezgarciaca.rawcam.camera.shutterLabel
 import com.jimenezgarciaca.rawcam.camera.shutterValues
+import com.jimenezgarciaca.rawcam.review.ReviewFormat
+import com.jimenezgarciaca.rawcam.review.asRawStats
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
@@ -137,6 +139,10 @@ class CameraActions(
     val onSkipDark: () -> Unit,
     val onNightMode: (Boolean) -> Unit,
     val onRequestPermission: () -> Unit,
+    val onReviewRepeat: () -> Unit,
+    val onReviewOpen: () -> Unit,
+    val onReviewDismiss: () -> Unit,
+    val onReviewSeconds: (Int) -> Unit,
 )
 
 private val Amber = Color(0xFFFFB300)
@@ -188,10 +194,14 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 ) {
                     CompactHistogram(state)
                     // Botones en una columna y, a su lado, la rueda a toda la altura libre.
-                    Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
-                        PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight(), vertical = true)
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            state.panel?.let { ScaleRow(it, state, actions, vertical = true) }
+                    if (state.quickReview != null) {
+                        ReviewButtons(actions, vertical = true, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp))
+                    } else {
+                        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
+                            PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight(), vertical = true)
+                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                state.panel?.let { ScaleRow(it, state, actions, vertical = true) }
+                            }
                         }
                     }
                 }
@@ -215,14 +225,19 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
                 HistogramBar(state, actions, withEttr = false)
                 // Misma lógica que en horizontal: los valores van sobre el visor y aquí quedan los botones.
-                PanelButtons(
-                    state,
-                    actions,
-                    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp, vertical = 2.dp),
-                    vertical = false,
-                )
-                Box(Modifier.fillMaxWidth().height(52.dp)) {
-                    state.panel?.let { ScaleRow(it, state, actions) }
+                if (state.quickReview != null) {
+                    // Durante la revisión, sus botones ocupan el sitio de los del panel.
+                    ReviewButtons(actions, vertical = false, modifier = Modifier.fillMaxWidth().height(100.dp).padding(horizontal = 10.dp, vertical = 2.dp))
+                } else {
+                    PanelButtons(
+                        state,
+                        actions,
+                        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp, vertical = 2.dp),
+                        vertical = false,
+                    )
+                    Box(Modifier.fillMaxWidth().height(52.dp)) {
+                        state.panel?.let { ScaleRow(it, state, actions) }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 BottomRow(state, actions)
@@ -276,6 +291,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 Text("Conceder permiso de cámara")
             }
         }
+        state.quickReview?.let { QuickReviewOverlay(it, actions) }
         if (state.countdown > 0) {
             Text(
                 "${state.countdown}",
@@ -510,7 +526,7 @@ private fun smooth(values: IntArray): FloatArray = FloatArray(values.size) { i -
  */
 @Composable
 private fun HistogramBar(state: CameraUiState, actions: CameraActions, withEttr: Boolean = true) {
-    val stats = state.stats
+    val stats = shownStats(state)
     Row(
         Modifier
             .fillMaxWidth()
@@ -591,7 +607,7 @@ private fun ClipText(stats: RawStats?) {
 /** Histograma para horizontal: el gráfico a todo el ancho y, debajo, negros y quemado. */
 @Composable
 private fun CompactHistogram(state: CameraUiState) {
-    val stats = state.stats
+    val stats = shownStats(state)
     Column(
         Modifier
             .fillMaxWidth()
@@ -1433,7 +1449,7 @@ private fun BottomRow(state: CameraUiState, actions: CameraActions) {
     }
 }
 
-/** Miniatura de la última foto; al tocarla se abre en la galería. Vacía hasta la primera foto. */
+/** Miniatura de la última foto; al tocarla se abre la revisión. Vacía hasta la primera foto. */
 @Composable
 private fun LastPhoto(state: CameraUiState, actions: CameraActions) {
     val thumb = state.lastThumb
@@ -1444,12 +1460,12 @@ private fun LastPhoto(state: CameraUiState, actions: CameraActions) {
             .background(Faint)
             .border(2.dp, if (thumb != null) Color.White else Color(0x55FFFFFF), RoundedCornerShape(12.dp))
             // Toque: la galería de siempre. Mantener: elegir con qué app abrirla.
+            // Toque: la revisión de RAWcam. Mantener: abrir la última foto con otra app.
             .combinedClickable(
-                enabled = state.lastUri != null,
                 onClick = actions.onOpenLast,
-                onLongClick = actions.onOpenLastWith,
+                onLongClick = { if (state.lastUri != null) actions.onOpenLastWith() },
             )
-            .semantics { contentDescription = "Abrir la última foto en la galería; mantener para elegir la app" },
+            .semantics { contentDescription = "Revisar las fotos; mantener para abrir la última con otra app" },
     ) {
         if (thumb != null) {
             Image(
@@ -1599,6 +1615,12 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             }
             SwitchRow("Disparo silencioso", state.silent, actions.onSilent)
 
+            ChoiceRow("Revisión tras disparar") {
+                for ((v, label) in listOf(0 to "No", 2 to "2 s", REVIEW_UNTIL_TAP to "Hasta tocar")) {
+                    Pill(label, selected = state.reviewSeconds == v) { actions.onReviewSeconds(v) }
+                }
+            }
+
             SectionTitle("Metadatos")
             SwitchRow("Guardar ubicación (GPS)", state.saveLocation, actions.onSaveLocation)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1641,3 +1663,138 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
 }
 
 private fun magnifyLabel(zoom: Int): String = if (zoom > 1) "Lupa ×$zoom" else "Lupa"
+
+/** Durante la revisión rápida, el histograma es el de la foto (vacío mientras se revela). */
+private fun shownStats(state: CameraUiState): RawStats? {
+    val review = state.quickReview ?: return state.stats
+    return review.photo?.stats?.asRawStats()
+}
+
+/**
+ * Revisión tras disparar: la foto ocupa el visor con el quemado
+ * parpadeando. Tocarla la quita; la cámara sigue abierta.
+ */
+@Composable
+private fun QuickReviewOverlay(review: QuickReview, actions: CameraActions) {
+    BackHandler { actions.onReviewDismiss() }
+    val photo = review.photo
+    val blink by rememberInfiniteTransition(label = "parpadeo").animateFloat(
+        initialValue = 0.85f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
+        label = "quemado",
+    )
+    // La barra avanza desde que la foto está lista: la revisión dura lo elegido con la foto ya a la vista.
+    val progress = remember(review) { androidx.compose.animation.core.Animatable(0f) }
+    val ready = photo != null || review.failed
+    LaunchedEffect(review, ready) {
+        if (ready && review.seconds > 0) {
+            progress.animateTo(1f, tween(review.seconds * 1000, easing = androidx.compose.animation.core.LinearEasing))
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(review) { detectTapGestures { actions.onReviewDismiss() } }
+            .semantics { contentDescription = "Revisión de la foto; toca para volver al visor" },
+    ) {
+        val image = photo?.image ?: review.snapshot
+        if (image != null) {
+            Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        }
+        photo?.clipMask?.let { mask ->
+            Image(
+                mask,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFFE5484D)),
+                alpha = blink,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        val chip = when {
+            photo != null -> ReviewFormat.basicLine(photo.details).ifEmpty { null }
+            review.failed -> "No se pudo leer el DNG"
+            else -> "Revelando…"
+        }
+        chip?.let {
+            Text(
+                it,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x8C000000))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        if (review.isSeries) {
+            Text(
+                "Primera toma de la serie",
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x8C000000))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        if (review.seconds > 0) {
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x33FFFFFF))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.value).background(Amber))
+            }
+        }
+    }
+}
+
+/** Repetir (borra la toma o la serie) y revisar con calma. */
+@Composable
+private fun ReviewButtons(actions: CameraActions, vertical: Boolean, modifier: Modifier) {
+    @Composable
+    fun button(text: String, danger: Boolean, description: String, onClick: () -> Unit, m: Modifier) {
+        Box(
+            m
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (danger) Color(0x2EE5484D) else Color(0x29FFFFFF))
+                .border(if (danger) 1.5.dp else 0.dp, if (danger) Color(0xFFE5484D) else Color.Transparent, RoundedCornerShape(12.dp))
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text,
+                color = if (danger) Color(0xFFFF8A8E) else Color.White,
+                fontSize = 14.sp,
+                fontWeight = if (danger) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+    if (vertical) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            button("Repetir", true, "Repetir: borra esta toma", actions.onReviewRepeat, Modifier.fillMaxWidth().height(52.dp))
+            button("Revisar con calma", false, "Revisar las fotos", actions.onReviewOpen, Modifier.fillMaxWidth().height(52.dp))
+            Text("Repetir borra la toma. Disparador o volumen: siguiente foto.", color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                button("Repetir", true, "Repetir: borra esta toma", actions.onReviewRepeat, Modifier.weight(1f).fillMaxHeight())
+                button("Revisar con calma", false, "Revisar las fotos", actions.onReviewOpen, Modifier.weight(1f).fillMaxHeight())
+            }
+            Text(
+                "Repetir borra la toma. Disparador o volumen: siguiente foto.",
+                color = Dim,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}

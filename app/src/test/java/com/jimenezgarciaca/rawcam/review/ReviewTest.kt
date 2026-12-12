@@ -206,6 +206,27 @@ class ReviewTest {
     }
 
     @Test
+    fun cropAtFullResolutionKeepsTheColourOfTheHalfSizeImage() {
+        val bytes = DngBuilder(8, 6, IntArray(48) { 300 }).apply { orientation = 6 }.build()
+        val info = DngInfo.parse(ArraySource(bytes))
+        val half = RawRender.render(info, ArraySource(bytes))
+        // Girada: la foto se ve de 6x8; un recorte de 4x2 de la vista sale de 4x2.
+        val crop = RawRender.renderCrop(info, ArraySource(bytes), 0.5f, 0.5f, 4, 2)
+        assertEquals(4, crop.width)
+        assertEquals(2, crop.height)
+        assertTrue(crop.pixels.all { it == half.pixels[0] })
+    }
+
+    @Test
+    fun labelsShotsInASeries() {
+        val f = { name: String -> PhotoFile(1, name, "Pictures/RAWcam/Serie_x/", 0, 0) }
+        assertEquals("−0,7", shotLabel(f("RAWcam_20261212_101500_3_-0,7EV.dng"), EntryKind.BRACKET))
+        assertEquals("+2", shotLabel(f("RAWcam_20261212_101500_5_+2EV.dng"), EntryKind.BRACKET))
+        assertEquals("3", shotLabel(f("RAWcam_20261212_101500_3.dng"), EntryKind.STACK))
+        assertEquals("dark", shotLabel(f("RAWcam_20261212_101500_dark.dng"), EntryKind.STACK))
+    }
+
+    @Test
     fun groupsSeriesAndDarkFrames() {
         val root = "Pictures/RAWcam"
         val files = listOf(

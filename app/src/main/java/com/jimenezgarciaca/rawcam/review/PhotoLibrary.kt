@@ -69,6 +69,15 @@ fun groupPhotos(files: List<PhotoFile>, root: String = ROOT): List<PhotoEntry> {
     return entries.sortedByDescending { it.newest }
 }
 
+/** Etiqueta corta de una toma en la tira de una serie: "−1" en un horquillado, "3" en una ráfaga, "dark". */
+fun shotLabel(file: PhotoFile, kind: EntryKind): String {
+    if (file.name.endsWith(DARK_SUFFIX)) return "dark"
+    if (kind == EntryKind.BRACKET) {
+        Regex("_\\d+_([^._]*)EV\\.dng$").find(file.name)?.let { return it.groupValues[1].replace('-', '−') }
+    }
+    return shotIndex(file.name)?.toString() ?: file.name.removeSuffix(".dng").takeLast(4)
+}
+
 /** Número de toma en los nombres de serie: "RAWcam_<fecha>_<hora>_<n>[_<EV>].dng". */
 internal fun shotIndex(name: String): Int? =
     Regex("^RAWcam_\\d{8}_\\d{6}_(\\d+)(?:_[^.]*)?\\.dng$").find(name)?.groupValues?.get(1)?.toIntOrNull()
@@ -116,11 +125,13 @@ fun queryPhotos(context: Context): List<PhotoFile> {
  * Borra fotos. Las que ha creado esta instalación se borran sin preguntar;
  * para el resto devuelve la petición del sistema, que pide confirmación.
  */
-fun deletePhotos(context: Context, files: List<PhotoFile>): IntentSender? {
+fun deletePhotos(context: Context, files: List<PhotoFile>): IntentSender? = deleteUris(context, files.map { it.uri() })
+
+/** Como [deletePhotos], con las direcciones de MediaStore. */
+fun deleteUris(context: Context, uris: List<Uri>): IntentSender? {
     val resolver = context.contentResolver
     val pending = mutableListOf<Uri>()
-    for (f in files) {
-        val uri = f.uri()
+    for (uri in uris) {
         try {
             resolver.delete(uri, null, null)
         } catch (e: SecurityException) {

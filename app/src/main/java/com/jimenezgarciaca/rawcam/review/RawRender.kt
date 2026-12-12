@@ -74,6 +74,107 @@ object RawRender {
         a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]
     }
 
+    /** Recorte revelado a resolución completa, ya girado como la foto. */
+    class Crop(val width: Int, val height: Int, val pixels: IntArray)
+
+    /**
+     * Revela a resolución completa la zona de la foto centrada en ([u], [v])
+     * (fracciones de la foto tal como se ve, ya girada) de [outW]×[outH]
+     * píxeles, para comprobar el enfoque. Interpolación simple: cada canal
+     * es la media de sus muestras en la vecindad 3x3.
+     */
+    fun renderCrop(info: DngInfo, src: ByteSource, u: Float, v: Float, outW: Int, outH: Int): Crop {
+        val rotated = info.orientation == 6 || info.orientation == 8
+        // Tamaño del recorte en el sensor y centro en coordenadas del sensor.
+        val cw = (if (rotated) outH else outW).coerceIn(1, info.width)
+        val ch = (if (rotated) outW else outH).coerceIn(1, info.height)
+        val (su, sv) = when (info.orientation) {
+            6 -> v to 1 - u
+            3 -> 1 - u to 1 - v
+            8 -> 1 - v to u
+            else -> u to v
+        }
+        val x0 = (su * info.width - cw / 2f).toInt().coerceIn(0, info.width - cw)
+        val y0 = (sv * info.height - ch / 2f).toInt().coerceIn(0, info.height - ch)
+
+        // Filas del recorte más una de margen arriba y abajo.
+        val ry0 = (y0 - 1).coerceAtLeast(0)
+        val ry1 = (y0 + ch + 1).coerceAtMost(info.height)
+        val rows = Array(ry1 - ry0) { i ->
+            val bytes = src.read(info.rowOffset(ry0 + i), info.rowBytes)
+            val s = ShortArray(info.width)
+            ByteBuffer.wrap(bytes).order(info.order).asShortBuffer().get(s)
+            s
+        }
+        val white = info.white
+        val norm = Array(4) { i ->
+            val b = info.black[i]
+            FloatArray(white + 1) { x -> ((x - b) / (white - b)).coerceAtLeast(0f) }
+        }
+        val matrix = info.forwardMatrix?.let { mul(XYZ_D50_TO_SRGB, it) }
+            ?: floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        val neutral = info.asShotNeutral ?: floatArrayOf(1f, 1f, 1f)
+        val wb = FloatArray(3) { DISPLAY_GAIN / neutral[it] }
+        val curve = curve
+        val lutScale = (LUT_SIZE - 1) / CURVE_WHITE
+        val maps = info.gainMaps
+        val gainRows = arrayOfNulls<FloatArray>(4)
+
+        val ow = if (rotated) ch else cw
+        val oh = if (rotated) cw else ch
+        val pixels = IntArray(ow * oh)
+        val sum = FloatArray(3)
+        val count = IntArray(3)
+        val gx = FloatArray(4)
+        for (y in y0 until y0 + ch) {
+            for (i in 0 until 4) gainRows[i] = maps[i]?.rowAt(y)
+            for (x in x0 until x0 + cw) {
+                sum.fill(0f)
+                count.fill(0)
+                // Ganancia del mapa en esta columna para cada posición del patrón.
+                for (p in 0 until 4) {
+                    val m = maps[p]
+                    val row = gainRows[p]
+                    gx[p] = if (m == null || row == null) 1f else {
+                        val (ci, cf) = m.columnPos(x)
+                        val ci2 = if (ci + 1 < row.size) ci + 1 else ci
+                        row[ci] * (1 - cf) + row[ci2] * cf
+                    }
+                }
+                for (dy in -1..1) {
+                    val yy = y + dy
+                    if (yy < ry0 || yy >= ry1) continue
+                    val row = rows[yy - ry0]
+                    for (dx in -1..1) {
+                        val xx = x + dx
+                        if (xx < 0 || xx >= info.width) continue
+                        val pos = (xx and 1) + 2 * (yy and 1)
+                        val raw = (row[xx].toInt() and 0xFFFF).coerceAtMost(white)
+                        val c = info.cfa[pos]
+                        sum[c] += norm[pos][raw] * gx[pos]
+                        count[c]++
+                    }
+                }
+                val r = (if (count[0] > 0) sum[0] / count[0] else 0f) * wb[0]
+                val gr = (if (count[1] > 0) sum[1] / count[1] else 0f) * wb[1]
+                val b = (if (count[2] > 0) sum[2] / count[2] else 0f) * wb[2]
+                val pr = curve[((matrix[0] * r + matrix[1] * gr + matrix[2] * b) * lutScale).toInt().coerceIn(0, LUT_SIZE - 1)]
+                val pg = curve[((matrix[3] * r + matrix[4] * gr + matrix[5] * b) * lutScale).toInt().coerceIn(0, LUT_SIZE - 1)]
+                val pb = curve[((matrix[6] * r + matrix[7] * gr + matrix[8] * b) * lutScale).toInt().coerceIn(0, LUT_SIZE - 1)]
+                val lx = x - x0
+                val ly = y - y0
+                val out = when (info.orientation) {
+                    6 -> lx * ow + (ch - 1 - ly)
+                    3 -> (ch - 1 - ly) * ow + (cw - 1 - lx)
+                    8 -> (cw - 1 - lx) * ow + ly
+                    else -> ly * ow + lx
+                }
+                pixels[out] = (0xFF shl 24) or (pr shl 16) or (pg shl 8) or pb
+            }
+        }
+        return Crop(ow, oh, pixels)
+    }
+
     fun render(info: DngInfo, src: ByteSource): RenderedPhoto {
         val bw = info.width / 2
         val bh = info.height / 2

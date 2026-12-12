@@ -109,6 +109,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
 
+    /** Confirmación del sistema para borrar fotos que esta instalación no creó. */
+    private val deleteLauncher =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { refreshLastPhoto() }
+
+    private var reviewJob: Job? = null
+
+    /** Al volver de la revisión hay que actualizar la miniatura: puede haberse borrado la última foto. */
+    private var returningFromReview = false
+
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         state.hasPermission = granted
         if (granted) reopen() else state.message = "Sin permiso de cámara"
@@ -140,7 +149,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             },
             onAuthor = { a: String -> state.author = a; prefs.save(state) },
             onSaveLocation = ::setSaveLocation,
-            onOpenLast = ::openLastPhoto,
+            onOpenLast = ::openReview,
             onOpenLastWith = ::openLastPhotoWith,
             onMagnify = ::cycleMagnify,
             onShutterHold = ::shutterHold,
@@ -156,6 +165,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onSkipDark = { state.darkPending = null },
             onNightMode = ::setNightMode,
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+            onReviewRepeat = ::repeatShot,
+            onReviewOpen = ::openReview,
+            onReviewDismiss = ::dismissReview,
+            onReviewSeconds = { v: Int -> state.reviewSeconds = v; prefs.save(state) },
         )
     }
 
@@ -236,11 +249,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
         startLocation()
+        if (returningFromReview) {
+            returningFromReview = false
+            refreshLastPhoto()
+        }
         // La cámara se abre cuando el visor entrega su SurfaceTexture.
     }
 
     override fun onPause() {
         resumed = false
+        dismissReview()
         shootJob?.cancel()
         openJob?.cancel()
         controller.close()
@@ -435,33 +453,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (shoot) shoot(after = restore) else restore?.invoke()
     }
 
-    /**
-     * Abre la última foto en la galería del sistema: primero con la acción de
-     * "revisar" de las apps de cámara (permite pasar a las anteriores) y, si
-     * nadie la atiende, con la de ver. Avisa de con qué app se abre.
-     */
-    private fun openLastPhoto() {
-        val uri = state.lastUri ?: return
-        val review = Intent(MediaStore.ACTION_REVIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        for (intent in listOf(review, viewIntent(uri))) {
-            val target = intent.resolveActivity(packageManager) ?: continue
-            try {
-                startActivity(intent)
-                val label = runCatching {
-                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(target.packageName, 0))
-                }.getOrNull()
-                // "android" es el selector del sistema: ahí ya elige el usuario.
-                if (label != null && target.packageName != "android") {
-                    state.message = "Abriendo en $label · mantén la miniatura para elegir otra app"
-                }
-                return
-            } catch (e: ActivityNotFoundException) {
-                // Se prueba la siguiente.
-            }
-        }
-        state.message = "No hay ninguna app que abra DNG"
-    }
-
     /** Abre la última foto eligiendo la app en el selector de Android. */
     private fun openLastPhotoWith() {
         val uri = state.lastUri ?: return
@@ -477,7 +468,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
     /** Al arrancar, recupera la última foto de RAWcam para la miniatura. */
-    private fun loadLastPhoto() {
+    private fun loadLastPhoto() = refreshLastPhoto(onlyIfEmpty = true)
+
+    /** Vuelve a buscar la última foto de RAWcam; sin fotos, deja la miniatura vacía. */
+    private fun refreshLastPhoto(onlyIfEmpty: Boolean = false) {
         scope.launch {
             val found = withContext(Dispatchers.IO) {
                 runCatching {
@@ -494,10 +488,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         uri to runCatching { contentResolver.loadThumbnail(uri, Size(192, 192), null) }.getOrNull()
                     }
                 }.getOrNull()
-            } ?: return@launch
-            if (state.lastUri == null) {
+            }
+            if (found == null) {
+                if (!onlyIfEmpty) {
+                    state.lastUri = null
+                    state.lastThumb = null
+                }
+                return@launch
+            }
+            if (!onlyIfEmpty || state.lastUri == null) {
+                // Si es la misma foto, se conserva la miniatura del visor, que se ve mejor.
+                if (state.lastUri != found.first || state.lastThumb == null) {
+                    state.lastThumb = found.second?.asImageBitmap()
+                }
                 state.lastUri = found.first
-                found.second?.let { state.lastThumb = it.asImageBitmap() }
             }
         }
     }
@@ -610,6 +614,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             after?.invoke()
             return
         }
+        // Disparar quita la revisión de la toma anterior.
+        dismissReview()
         // La lupa solo es para enfocar: al disparar, el visor vuelve a la imagen completa.
         if (state.magnify > 1) applyMagnify(1, 0.5f, 0.5f)
         val dark = state.darkPending
@@ -669,6 +675,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     },
                 )
                 outcome.uris.firstOrNull()?.let { state.lastUri = it }
+                if (state.reviewSeconds != 0 && outcome.uris.isNotEmpty()) {
+                    startQuickReview(outcome.uris, outcome.folder != null)
+                }
                 val gpsNote = if (state.saveLocation && location == null) " (sin GPS)" else ""
                 state.message = if (outcome.folder != null) {
                     "Serie guardada en ${outcome.folder}$gpsNote"
@@ -718,6 +727,57 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         )
         state.darkPending = null
         state.message = "Dark frame guardado: ${outcome.files.firstOrNull()}"
+    }
+
+    /** Revisión tras disparar: revela el DNG en segundo plano y la quita pasado el tiempo elegido. */
+    private fun startQuickReview(uris: List<android.net.Uri>, series: Boolean) {
+        reviewJob?.cancel()
+        val review = com.jimenezgarciaca.rawcam.ui.QuickReview(uris, state.lastThumb, series, state.reviewSeconds)
+        state.quickReview = review
+        reviewJob = scope.launch {
+            val photo = withContext(Dispatchers.Default) {
+                runCatching { com.jimenezgarciaca.rawcam.review.loadPhoto(applicationContext, uris.first()) }.getOrNull()
+            }
+            if (photo == null) review.failed = true else review.photo = photo
+            if (review.seconds > 0) {
+                delay(review.seconds * 1000L)
+                if (state.quickReview === review) state.quickReview = null
+            }
+        }
+    }
+
+    private fun dismissReview() {
+        reviewJob?.cancel()
+        reviewJob = null
+        state.quickReview = null
+    }
+
+    /** Repetir: borra la toma (o la serie) que se está revisando y vuelve al visor. */
+    private fun repeatShot() {
+        val review = state.quickReview ?: return
+        dismissReview()
+        // El dark frame pendiente era para esta toma.
+        state.darkPending = null
+        scope.launch {
+            val request = withContext(Dispatchers.IO) {
+                runCatching { com.jimenezgarciaca.rawcam.review.deleteUris(applicationContext, review.uris) }
+            }
+            request.onSuccess { sender ->
+                if (sender != null) {
+                    deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+                } else {
+                    state.message = if (review.isSeries) "Serie borrada" else "Toma borrada"
+                    refreshLastPhoto()
+                }
+            }.onFailure { e -> state.message = "No se pudo borrar: ${e.message}" }
+        }
+    }
+
+    /** Reproducción: la cámara se cierra al salir de esta actividad y se vuelve a abrir al regresar. */
+    private fun openReview() {
+        dismissReview()
+        returningFromReview = true
+        startActivity(Intent(this, ReviewActivity::class.java))
     }
 
     private var countdownJob: Job? = null

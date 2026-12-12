@@ -1,0 +1,15 @@
+# Cambios
+
+## 0.4.0
+
+- Revisión tras disparar (2 s por defecto, también "hasta tocar" o desactivada): la foto revelada desde el DNG con su histograma del RAW y el quemado parpadeando; "Repetir" borra la toma o la serie.
+
+- Reproducción propia al tocar la miniatura: fotos de RAWcam de la más reciente a la más antigua, series agrupadas con su dark frame, vista INFO en tres niveles (histograma por canal y quemado por canal), 100 % con doble toque y borrado. Mantener la miniatura abre la última foto con otra app.
+
+- El XMP de cada toma guarda la compensación, el modo de medición y la distancia de enfoque.
+
+- Pruebas unitarias en CI.
+
+## 0.3.0
+
+- Ráfagas para apilar, dark frame, exposímetro, modo nocturno, disparo al estar quieto y cuenta atrás.
