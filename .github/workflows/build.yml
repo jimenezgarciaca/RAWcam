@@ -36,10 +36,10 @@ jobs:
             exit 1
           fi
 
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
-      - name: Compilar APK de depuración
-        run: ./gradlew --no-daemon assembleDebug
+      - name: Pruebas unitarias y APK de depuración
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
   # main (o ejecución manual): compila el APK release firmado con la clave de
   # los secretos y lo publica en la release "ultima".
@@ -72,7 +72,7 @@ jobs:
             exit 1
           fi
 
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Preparar la clave de firma
         env:
@@ -85,6 +85,9 @@ jobs:
           fi
           echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/rawcam.jks"
 
+      - name: Pruebas unitarias
+        run: ./gradlew --no-daemon testDebugUnitTest
+
       - name: Compilar APK firmado
         env:
           SIGNING_KEYSTORE_PATH: ${{ runner.temp }}/rawcam.jks
@@ -94,6 +97,45 @@ jobs:
       - name: Borrar la clave
         if: always()
         run: rm -f "$RUNNER_TEMP/rawcam.jks"
+
+      # El APK final solo puede tener estos permisos y componentes abiertos a otras apps.
+      - name: Comprobar el APK
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          herramientas=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$herramientas/apksigner" verify "$apk"
+          "$herramientas/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          "$herramientas/aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/manifiesto.txt"
+          python3 - "$RUNNER_TEMP" <<'EOF'
+          import re, sys
+          carpeta = sys.argv[1]
+          badging = open(carpeta + "/badging.txt").read()
+          arbol = open(carpeta + "/manifiesto.txt").read()
+          errores = []
+          permitidos = {"android.permission.CAMERA", "android.permission.ACCESS_COARSE_LOCATION",
+                        "android.permission.ACCESS_FINE_LOCATION",
+                        "com.jimenezgarciaca.rawcam.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+          permisos = set(re.findall(r"^uses-permission(?:-sdk-\d+)?: name='([^']+)'", badging, re.M))
+          if permisos - permitidos:
+              errores.append("permisos nuevos: " + ", ".join(sorted(permisos - permitidos)))
+          if "application-debuggable" in badging:
+              errores.append("el APK es depurable")
+          if "launchable-activity: name='com.jimenezgarciaca.rawcam.MainActivity'" not in badging:
+              errores.append("falta la actividad de lanzador")
+          exportables = {"com.jimenezgarciaca.rawcam.MainActivity", "androidx.profileinstaller.ProfileInstallReceiver"}
+          exportados = set()
+          for bloque in re.split(r"\n\s*E: ", arbol):
+              if re.match(r"(activity|activity-alias|service|receiver|provider) ", bloque) and re.search(r":exported\([^)]*\)=true", bloque):
+                  nombre = re.search(r':name\([^)]*\)="([^"]+)"', bloque)
+                  exportados.add(nombre.group(1) if nombre else "?")
+          if exportados - exportables:
+              errores.append("componentes exportados nuevos: " + ", ".join(sorted(exportados - exportables)))
+          if "com.jimenezgarciaca.rawcam.MainActivity" not in exportados:
+              errores.append("no se han podido leer los componentes exportados")
+          for e in errores:
+              print("::error::" + e)
+          sys.exit(1 if errores else 0)
+          EOF
 
       - name: Publicar en la release "ultima"
         env:

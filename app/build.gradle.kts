@@ -17,8 +17,8 @@ android {
         // Solo Pixel 8 (salió con Android 14).
         minSdk = 34
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 7
+        versionName = "0.5.1"
     }
 
     // La clave de publicación no está en el repositorio: el workflow la
@@ -64,4 +64,5 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
+    testImplementation(libs.junit)
 }

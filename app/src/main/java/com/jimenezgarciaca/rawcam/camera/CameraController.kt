@@ -754,7 +754,14 @@ class CameraController(private val context: Context) {
                         SeriesKind.SINGLE -> Unit
                     }
                 }
-                val xmp = buildXmp(meta.copy(tags = tags))
+                val diopters = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
+                val manual = settings.exposureFullyManual
+                val shotXmp = ShotXmp(
+                    evCompensation = if (manual) null else settings.evSteps * evStep(l),
+                    metering = if (manual) null else settings.meteringMode.label,
+                    focusMeters = diopters?.let { if (it <= 0f) Double.POSITIVE_INFINITY else 1.0 / it },
+                )
+                val xmp = buildXmp(meta.copy(tags = tags, shot = shotXmp))
                 val forDng = resultFor(result)
                 withContext(Dispatchers.IO) {
                     DngCreator(l.chars, forDng).use { dng ->
@@ -773,6 +780,10 @@ class CameraController(private val context: Context) {
         }
         return CaptureOutcome(names, uris, folder, baseName, base)
     }
+
+    /** Paso de la compensación de exposición, en EV. */
+    private fun evStep(l: Lens): Double =
+        l.chars.get(CC.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
 
     /** Tomas de la serie, con exposición fija salvo en la toma suelta. */
     private fun shotsFor(series: Series): List<Shot> = when (series.kind) {

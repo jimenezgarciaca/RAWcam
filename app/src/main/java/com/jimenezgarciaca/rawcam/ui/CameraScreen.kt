@@ -56,6 +56,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -100,6 +101,8 @@ import com.jimenezgarciaca.rawcam.camera.isMajorShutter
 import com.jimenezgarciaca.rawcam.camera.isoDialValues
 import com.jimenezgarciaca.rawcam.camera.shutterLabel
 import com.jimenezgarciaca.rawcam.camera.shutterValues
+import com.jimenezgarciaca.rawcam.review.ReviewFormat
+import com.jimenezgarciaca.rawcam.review.asRawStats
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
@@ -137,9 +140,12 @@ class CameraActions(
     val onSkipDark: () -> Unit,
     val onNightMode: (Boolean) -> Unit,
     val onRequestPermission: () -> Unit,
+    val onReviewRepeat: () -> Unit,
+    val onReviewOpen: () -> Unit,
+    val onReviewDismiss: () -> Unit,
+    val onReviewSeconds: (Int) -> Unit,
 )
 
-private val Amber = Color(0xFFFFB300)
 private val Faint = Color(0x29FFFFFF)
 private val Dim = Color(0xFFBDBDBD)
 
@@ -188,10 +194,14 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 ) {
                     CompactHistogram(state)
                     // Botones en una columna y, a su lado, la rueda a toda la altura libre.
-                    Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
-                        PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight(), vertical = true)
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            state.panel?.let { ScaleRow(it, state, actions, vertical = true) }
+                    if (state.quickReview != null) {
+                        ReviewButtons(actions, vertical = true, modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 6.dp))
+                    } else {
+                        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
+                            PanelButtons(state, actions, Modifier.width(72.dp).fillMaxHeight(), vertical = true)
+                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                state.panel?.let { ScaleRow(it, state, actions, vertical = true) }
+                            }
                         }
                     }
                 }
@@ -203,7 +213,7 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    RoundButton("☰", "Ajustes") { state.showSettings = true }
+                    RoundButton(Glyph.TUNE, "Ajustes") { state.showSettings = true }
                     ShutterButton(state, actions)
                     // Con el móvil girado, debajo del disparador es "a su derecha".
                     LastPhoto(state, actions)
@@ -215,14 +225,19 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
                 viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
                 HistogramBar(state, actions, withEttr = false)
                 // Misma lógica que en horizontal: los valores van sobre el visor y aquí quedan los botones.
-                PanelButtons(
-                    state,
-                    actions,
-                    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp, vertical = 2.dp),
-                    vertical = false,
-                )
-                Box(Modifier.fillMaxWidth().height(52.dp)) {
-                    state.panel?.let { ScaleRow(it, state, actions) }
+                if (state.quickReview != null) {
+                    // Durante la revisión, sus botones ocupan el sitio de los del panel.
+                    ReviewButtons(actions, vertical = false, modifier = Modifier.fillMaxWidth().height(100.dp).padding(horizontal = 10.dp, vertical = 2.dp))
+                } else {
+                    PanelButtons(
+                        state,
+                        actions,
+                        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp, vertical = 2.dp),
+                        vertical = false,
+                    )
+                    Box(Modifier.fillMaxWidth().height(52.dp)) {
+                        state.panel?.let { ScaleRow(it, state, actions) }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 BottomRow(state, actions)
@@ -276,6 +291,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 Text("Conceder permiso de cámara")
             }
         }
+        state.quickReview?.let { QuickReviewOverlay(it, actions) }
         if (state.countdown > 0) {
             Text(
                 "${state.countdown}",
@@ -333,7 +349,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
         if (seriesChip != null && state.hasPermission) {
             Text(
                 seriesChip,
-                color = Amber,
+                color = Accent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
@@ -356,7 +372,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("Dark frame", color = Amber, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Dark frame", color = Warn, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "Tapa el objetivo y dispara. Misma exposición: ${shutterLabel(dark.exposureNs)}, ISO ${dark.iso}.",
                     color = Color.White,
@@ -510,7 +526,7 @@ private fun smooth(values: IntArray): FloatArray = FloatArray(values.size) { i -
  */
 @Composable
 private fun HistogramBar(state: CameraUiState, actions: CameraActions, withEttr: Boolean = true) {
-    val stats = state.stats
+    val stats = shownStats(state)
     Row(
         Modifier
             .fillMaxWidth()
@@ -591,7 +607,7 @@ private fun ClipText(stats: RawStats?) {
 /** Histograma para horizontal: el gráfico a todo el ancho y, debajo, negros y quemado. */
 @Composable
 private fun CompactHistogram(state: CameraUiState) {
-    val stats = state.stats
+    val stats = shownStats(state)
     Column(
         Modifier
             .fillMaxWidth()
@@ -617,7 +633,7 @@ private fun FocusBox(u: Float, v: Float, afState: Int?, locked: Boolean) {
         -> Color(0xFF4CAF50)
         CameraMetadata.CONTROL_AF_STATE_PASSIVE_UNFOCUSED,
         CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED,
-        -> Amber
+        -> Warn
         else -> Color.White
     }
     Canvas(Modifier.fillMaxSize()) {
@@ -698,7 +714,7 @@ private fun valueItems(state: CameraUiState): List<ValueItem> {
             when {
                 !s.exposureFullyManual -> Color.White
                 state.meterEv == null -> Dim
-                kotlin.math.abs(state.meterEv!!) >= 1.0 -> Amber
+                kotlin.math.abs(state.meterEv!!) >= 1.0 -> Warn
                 else -> Color.White
             },
             Dim,
@@ -709,16 +725,16 @@ private fun valueItems(state: CameraUiState): List<ValueItem> {
             exposure?.let { shutterLabel(it) } ?: "—",
             if (s.shutterAuto) deviationText ?: "EXP. · $autoTag" else "EXPOSICIÓN",
             "EXP.",
-            if (shutterWarn) Amber else Color.White,
-            if (shutterWarn) Amber else Dim,
+            if (shutterWarn) Warn else Color.White,
+            if (shutterWarn) Warn else Dim,
         ),
         ValueItem(
             Panel.ISO,
             iso?.toString() ?: "—",
             if (s.isoAuto) deviationText ?: "ISO · $autoTag" else "ISO",
             "ISO",
-            if (digital || isoWarn) Amber else Color.White,
-            if (isoWarn) Amber else Dim,
+            if (digital || isoWarn) Warn else Color.White,
+            if (isoWarn) Warn else Dim,
         ),
         ValueItem(
             Panel.FOCUS,
@@ -771,23 +787,25 @@ private enum class ButtonKind { SELECTOR, ACTION, LOCK }
 private class PanelSpec(val text: String, val active: Boolean, val kind: ButtonKind, val onClick: () -> Unit)
 
 /**
- * Botón del panel. Selector: relleno gris; abierto, borde y texto ámbar.
- * Acción (ETTR) y bloqueo (AE-L): solo contorno; el bloqueo activo, relleno ámbar.
+ * Botón del panel, como un chip de Material 3. Selector: contorno; abierto,
+ * relleno con el color dinámico y una marca. Acción (ETTR): contorno.
+ * Bloqueo (AE-L) activo: relleno con el color dinámico.
  */
 @Composable
 private fun PanelButton(b: PanelSpec, modifier: Modifier) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(8.dp)
+    val outline = Color(0x4DFFFFFF)
     val (bg, border, fg) = when {
-        b.kind == ButtonKind.SELECTOR && b.active -> Triple(Color(0x33FFC107), Amber, Amber)
-        b.kind == ButtonKind.SELECTOR -> Triple(Faint, Color.Transparent, Color.White)
-        b.kind == ButtonKind.LOCK && b.active -> Triple(Amber, Amber, Color.Black)
-        else -> Triple(Color.Transparent, Color(0x99FFFFFF), Color.White)
+        b.kind == ButtonKind.SELECTOR && b.active -> Triple(AccentContainer, Color.Transparent, OnAccentContainer)
+        b.kind == ButtonKind.SELECTOR -> Triple(Color(0x0FFFFFFF), outline, Color.White)
+        b.kind == ButtonKind.LOCK && b.active -> Triple(Accent, Color.Transparent, OnAccent)
+        else -> Triple(Color.Transparent, outline, Color.White)
     }
     Box(
         modifier
             .clip(shape)
             .background(bg)
-            .border(1.5.dp, border, shape)
+            .border(1.dp, border, shape)
             .clickable(onClick = b.onClick)
             .semantics {
                 contentDescription = when (b.kind) {
@@ -798,14 +816,17 @@ private fun PanelButton(b: PanelSpec, modifier: Modifier) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            b.text,
-            color = fg,
-            fontSize = 14.sp,
-            fontWeight = if (b.active) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (b.active && b.kind == ButtonKind.SELECTOR) GlyphIcon(Glyph.CHECK, fg, 14.dp)
+            Text(
+                b.text,
+                color = fg,
+                fontSize = 14.sp,
+                fontWeight = if (b.active) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -826,7 +847,7 @@ private fun ValuesOverlay(state: CameraUiState, modifier: Modifier) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     item.value,
-                    color = if (selected) Amber else item.valueColor,
+                    color = if (selected) Accent else item.valueColor,
                     fontSize = 15.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
@@ -880,7 +901,7 @@ private fun MeterBar(ev: Double?, modifier: Modifier) {
         val barTop = baseY - 2.5.dp.toPx()
         // Barra desde el 0 hasta la medida.
         drawRect(
-            Amber,
+            Warn,
             topLeft = Offset(minOf(mid, x), barTop),
             size = Size(kotlin.math.abs(x - mid).coerceAtLeast(2.dp.toPx()), 2.5.dp.toPx()),
         )
@@ -896,7 +917,7 @@ private fun MeterBar(ev: Double?, modifier: Modifier) {
                 lineTo(baseX, cy + 4.dp.toPx())
                 close()
             }
-            drawPath(path, Amber)
+            drawPath(path, Warn)
         }
     }
 }
@@ -910,20 +931,25 @@ private fun meterLabel(ev: Double?): String = when {
     else -> (if (ev > 0) "+" else "−") + String.format(Locale.ROOT, "%.1f", kotlin.math.abs(ev)).replace('.', ',')
 }
 
+/** Chip de filtro de Material 3: seleccionado, relleno tonal con una marca; sin seleccionar, contorno. */
 @Composable
 private fun Pill(text: String, selected: Boolean, color: Color = Color.White, onClick: () -> Unit) {
-    Text(
-        text,
-        color = if (selected) Color.Black else color,
-        fontSize = 13.sp,
-        maxLines = 1,
-        softWrap = false,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Color.White else Faint)
+    val shape = RoundedCornerShape(8.dp)
+    val fg = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else color
+    Row(
+        Modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .border(1.dp, if (selected) Color.Transparent else Color(0x4DFFFFFF), shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    )
+            .padding(start = if (selected) 8.dp else 12.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (selected) GlyphIcon(Glyph.CHECK, fg, 16.dp)
+        Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+    }
 }
 
 @Composable
@@ -999,6 +1025,7 @@ private fun <T> Dial(
         dragging = false
         offset = 0f
     }
+    val accent = Accent
     Canvas(
         modifier.pointerInput(values, vertical) {
             if (vertical) {
@@ -1023,7 +1050,7 @@ private fun <T> Dial(
         },
     ) {
         val stroke = 1.5.dp.toPx()
-        val marker = if (auto) Dim else Amber
+        val marker = if (auto) Dim else accent
         if (vertical) {
             val cy = size.height / 2f
             val majorLen = 16.dp.toPx()
@@ -1081,6 +1108,7 @@ private fun <T> Dial(
 @Composable
 private fun VerticalFocusSlider(value: Float, max: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
     val onChangeState = rememberUpdatedState(onChange)
+    val accent = Accent
     Canvas(
         modifier
             .pointerInput(max) {
@@ -1107,7 +1135,7 @@ private fun VerticalFocusSlider(value: Float, max: Float, onChange: (Float) -> U
         val len = size.height - 2 * pad
         val y = pad + (value / max).coerceIn(0f, 1f) * len
         drawLine(Color(0x66FFFFFF), Offset(cx, pad), Offset(cx, size.height - pad), 3.dp.toPx())
-        drawLine(Amber, Offset(cx, pad), Offset(cx, y), 3.dp.toPx())
+        drawLine(accent, Offset(cx, pad), Offset(cx, y), 3.dp.toPx())
         drawCircle(Color.White, 9.dp.toPx(), Offset(cx, y))
     }
 }
@@ -1163,7 +1191,7 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions,
             val shown = if (s.shutterAuto) state.planned?.first ?: state.readout?.exposureNs else s.exposureNs
             val current = nearestIndex(values.map { it.toDouble() }, shown?.toDouble())
             Frame(
-                pill = { Pill("AUTO", selected = s.shutterAuto, color = Amber) { actions.onSettings(s.copy(shutterAuto = true)) } },
+                pill = { Pill("AUTO", selected = s.shutterAuto, color = Accent) { actions.onSettings(s.copy(shutterAuto = true)) } },
             ) { m ->
                 Dial(
                     values = values,
@@ -1184,7 +1212,7 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions,
             val shown = if (s.isoAuto) state.planned?.second ?: state.readout?.iso else s.iso
             val current = nearestIndex(values.map { it.toDouble() }, shown?.toDouble())
             Frame(
-                pill = { Pill("AUTO", selected = s.isoAuto, color = Amber) { actions.onSettings(s.copy(isoAuto = true)) } },
+                pill = { Pill("AUTO", selected = s.isoAuto, color = Accent) { actions.onSettings(s.copy(isoAuto = true)) } },
             ) { m ->
                 Dial(
                     values = values,
@@ -1196,7 +1224,7 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions,
                     modifier = m,
                     vertical = vertical,
                     // Por encima del máximo analógico, en ámbar: es ganancia digital.
-                    colorFor = { if (maxAnalog != null && it > maxAnalog) Amber else Color.White },
+                    colorFor = { if (maxAnalog != null && it > maxAnalog) Warn else Color.White },
                 )
             }
         }
@@ -1233,7 +1261,7 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions,
         Panel.FOCUS -> {
             val minFocus = lens.minFocusDiopters
             val pill: @Composable () -> Unit = {
-                Pill("AUTO", selected = s.focusAuto && !state.focusLocked, color = Amber) {
+                Pill("AUTO", selected = s.focusAuto && !state.focusLocked, color = Accent) {
                     actions.onSettings(s.copy(focusAuto = true))
                     actions.onResetFocus()
                 }
@@ -1291,7 +1319,7 @@ private fun ScaleRow(panel: Panel, state: CameraUiState, actions: CameraActions,
 }
 
 @Composable
-private fun RoundButton(text: String, description: String, onClick: () -> Unit) {
+private fun RoundButton(glyph: Glyph, description: String, onClick: () -> Unit) {
     Box(
         Modifier
             .size(48.dp)
@@ -1301,7 +1329,7 @@ private fun RoundButton(text: String, description: String, onClick: () -> Unit) 
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color.White, fontSize = 20.sp)
+        GlyphIcon(glyph, Color.White)
     }
 }
 
@@ -1312,30 +1340,36 @@ private fun LensSelector(state: CameraUiState, actions: CameraActions, compact: 
     val backLenses = state.lenses.filter { !it.isFront }
     if (backLenses.size < 2 || state.lens?.isFront == true) return
     val busy = state.busy()
+    // Botón segmentado de Material 3: el objetivo elegido, con el color dinámico y una marca.
+    val outline = Color(0x59FFFFFF)
+    val accent = Accent
+    val onAccent = OnAccent
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (compact) Color(0x66000000) else Faint)
-            .padding(3.dp),
+            .background(Color(0x73000000))
+            .border(1.dp, outline, RoundedCornerShape(50)),
     ) {
-        for (lens in backLenses) {
+        backLenses.forEachIndexed { i, lens ->
             val selected = lens.id == state.lensId
-            Box(
+            if (i > 0) Box(Modifier.width(1.dp).height(if (compact) 38.dp else 44.dp).background(outline))
+            Row(
                 Modifier
                     .height(if (compact) 38.dp else 44.dp)
                     .widthIn(min = if (compact) 38.dp else 44.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (selected) Color.White else Color.Transparent)
+                    .background(if (selected) accent else Color.Transparent)
                     .clickable(enabled = !busy) { actions.onLens(lens.id) }
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             ) {
+                if (selected && !compact) GlyphIcon(Glyph.CHECK, onAccent, 16.dp)
                 Text(
                     // Focal equivalente, como en una réflex: 13, 24 y 49 mm.
                     lens.focalMm?.let { "$it mm" } ?: lens.label,
                     maxLines = 1,
                     softWrap = false,
-                    color = if (selected) Color.Black else Color.White,
+                    color = if (selected) onAccent else Color.White,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 )
@@ -1356,12 +1390,15 @@ private fun ShutterButton(state: CameraUiState, actions: CameraActions) {
     val onShutter = rememberUpdatedState(actions.onShutter)
     val onHold = rememberUpdatedState(actions.onShutterHold)
     val onRelease = rememberUpdatedState(actions.onShutterRelease)
+    val fill = if (busy) Color.Gray else Color.White
     Box(
         Modifier
-            .size(76.dp)
+            .size(80.dp)
             .clip(CircleShape)
-            .background(if (busy) Color.Gray else Color.White)
-            .border(if (state.halfPressed) 5.dp else 0.dp, if (state.halfPressed) Amber else Color.Transparent, CircleShape)
+            .border(4.dp, if (state.halfPressed) Accent else fill, CircleShape)
+            .padding(9.dp)
+            .clip(CircleShape)
+            .background(fill)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -1414,7 +1451,7 @@ private fun CropFrameOverlay(frame: String) {
 
 @Composable
 private fun FrontButton(state: CameraUiState, actions: CameraActions) {
-    RoundButton("⇄", "Cambiar a la cámara frontal o trasera") { if (!state.busy()) actions.onToggleFront() }
+    RoundButton(Glyph.FLIP, "Cambiar a la cámara frontal o trasera") { if (!state.busy()) actions.onToggleFront() }
 }
 
 @Composable
@@ -1429,27 +1466,26 @@ private fun BottomRow(state: CameraUiState, actions: CameraActions) {
         Box(Modifier.align(Alignment.Center)) { ShutterButton(state, actions) }
         // La última foto, a la derecha del disparador.
         Box(Modifier.align(Alignment.Center).offset(x = 88.dp)) { LastPhoto(state, actions) }
-        Box(Modifier.align(Alignment.CenterEnd)) { RoundButton("☰", "Ajustes") { state.showSettings = true } }
+        Box(Modifier.align(Alignment.CenterEnd)) { RoundButton(Glyph.TUNE, "Ajustes") { state.showSettings = true } }
     }
 }
 
-/** Miniatura de la última foto; al tocarla se abre en la galería. Vacía hasta la primera foto. */
+/** Miniatura de la última foto; al tocarla se abre la revisión. Vacía hasta la primera foto. */
 @Composable
 private fun LastPhoto(state: CameraUiState, actions: CameraActions) {
     val thumb = state.lastThumb
     Box(
         Modifier
             .size(52.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(Faint)
-            .border(2.dp, if (thumb != null) Color.White else Color(0x55FFFFFF), RoundedCornerShape(12.dp))
-            // Toque: la galería de siempre. Mantener: elegir con qué app abrirla.
+            .border(2.dp, if (thumb != null) Accent else Color(0x55FFFFFF), RoundedCornerShape(16.dp))
+            // Toque: la revisión de RAWcam. Mantener: abrir la última foto con otra app.
             .combinedClickable(
-                enabled = state.lastUri != null,
                 onClick = actions.onOpenLast,
-                onLongClick = actions.onOpenLastWith,
+                onLongClick = { if (state.lastUri != null) actions.onOpenLastWith() },
             )
-            .semantics { contentDescription = "Abrir la última foto en la galería; mantener para elegir la app" },
+            .semantics { contentDescription = "Revisar las fotos; mantener para abrir la última con otra app" },
     ) {
         if (thumb != null) {
             Image(
@@ -1484,7 +1520,7 @@ private fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Un
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text.uppercase(), color = Amber, fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+    Text(text, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
@@ -1504,17 +1540,33 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(Color(0xFF1C1C1E))
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .systemBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Ajustes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Pill("Cerrar", selected = true) { state.showSettings = false }
+                Text("Ajustes", color = MaterialTheme.colorScheme.onSurface, fontSize = 22.sp, modifier = Modifier.weight(1f))
+                Text(
+                    "Cerrar",
+                    color = Accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { state.showSettings = false }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
             }
 
             SectionTitle("Exposición automática")
@@ -1599,6 +1651,17 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             }
             SwitchRow("Disparo silencioso", state.silent, actions.onSilent)
 
+            ChoiceRow("Revisión tras disparar") {
+                for (v in REVIEW_OPTIONS) {
+                    val label = when (v) {
+                        0 -> "No"
+                        REVIEW_UNTIL_TAP -> "Hasta tocar"
+                        else -> "$v s"
+                    }
+                    Pill(label, selected = state.reviewSeconds == v) { actions.onReviewSeconds(v) }
+                }
+            }
+
             SectionTitle("Metadatos")
             SwitchRow("Guardar ubicación (GPS)", state.saveLocation, actions.onSaveLocation)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1641,3 +1704,138 @@ private fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
 }
 
 private fun magnifyLabel(zoom: Int): String = if (zoom > 1) "Lupa ×$zoom" else "Lupa"
+
+/** Durante la revisión rápida, el histograma es el de la foto (vacío mientras se revela). */
+private fun shownStats(state: CameraUiState): RawStats? {
+    val review = state.quickReview ?: return state.stats
+    return review.photo?.stats?.asRawStats()
+}
+
+/**
+ * Revisión tras disparar: la foto ocupa el visor con el quemado
+ * parpadeando. Tocarla la quita; la cámara sigue abierta.
+ */
+@Composable
+private fun QuickReviewOverlay(review: QuickReview, actions: CameraActions) {
+    BackHandler { actions.onReviewDismiss() }
+    val photo = review.photo
+    val blink by rememberInfiniteTransition(label = "parpadeo").animateFloat(
+        initialValue = 0.85f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
+        label = "quemado",
+    )
+    // La barra avanza desde que la foto está lista: la revisión dura lo elegido con la foto ya a la vista.
+    val progress = remember(review) { androidx.compose.animation.core.Animatable(0f) }
+    val ready = photo != null || review.failed
+    LaunchedEffect(review, ready) {
+        if (ready && review.seconds > 0) {
+            progress.animateTo(1f, tween(review.seconds * 1000, easing = androidx.compose.animation.core.LinearEasing))
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(review) { detectTapGestures { actions.onReviewDismiss() } }
+            .semantics { contentDescription = "Revisión de la foto; toca para volver al visor" },
+    ) {
+        val image = photo?.image ?: review.snapshot
+        if (image != null) {
+            Image(image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        }
+        photo?.clipMask?.let { mask ->
+            Image(
+                mask,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Danger),
+                alpha = blink,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        val chip = when {
+            photo != null -> ReviewFormat.basicLine(photo.details).ifEmpty { null }
+            review.failed -> "No se pudo leer el DNG"
+            else -> "Revelando…"
+        }
+        chip?.let {
+            Text(
+                it,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x8C000000))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        if (review.isSeries) {
+            Text(
+                "Primera toma de la serie",
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x8C000000))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        if (review.seconds > 0) {
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x33FFFFFF))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.value).background(Accent))
+            }
+        }
+    }
+}
+
+/** Repetir (borra la toma o la serie) y revisar con calma. */
+@Composable
+private fun ReviewButtons(actions: CameraActions, vertical: Boolean, modifier: Modifier) {
+    @Composable
+    fun button(text: String, danger: Boolean, description: String, onClick: () -> Unit, m: Modifier) {
+        Box(
+            m
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (danger) Color.Transparent else AccentContainer)
+                .border(1.dp, if (danger) Color(0x4DFFFFFF) else Color.Transparent, RoundedCornerShape(12.dp))
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text,
+                color = if (danger) DangerText else OnAccentContainer,
+                fontSize = 14.sp,
+                fontWeight = if (danger) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+    if (vertical) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            button("Repetir", true, "Repetir: borra esta toma", actions.onReviewRepeat, Modifier.fillMaxWidth().height(52.dp))
+            button("Revisar con calma", false, "Revisar las fotos", actions.onReviewOpen, Modifier.fillMaxWidth().height(52.dp))
+            Text("Repetir borra la toma. Disparador o volumen: siguiente foto.", color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                button("Repetir", true, "Repetir: borra esta toma", actions.onReviewRepeat, Modifier.weight(1f).fillMaxHeight())
+                button("Revisar con calma", false, "Revisar las fotos", actions.onReviewOpen, Modifier.weight(1f).fillMaxHeight())
+            }
+            Text(
+                "Repetir borra la toma. Disparador o volumen: siguiente foto.",
+                color = Dim,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
