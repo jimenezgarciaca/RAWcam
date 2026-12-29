@@ -55,7 +55,6 @@ fun shotSummary(s: ShotSettings, frames: Frames, deviationEv: Double, meterEv: D
         !s.isoAuto -> "Tú pones el ISO; la app, la velocidad."
         else -> "La app pone la velocidad y el ISO."
     }
-    val metering = if (s.exposureFullyManual || s.meteringMode == MeteringMode.AVERAGE) "" else " ${s.meteringMode.summary}"
     // Con todo fijo, apartarse un poco de lo medido suele ser a propósito.
     val ev = if (s.exposureFullyManual) meterEv ?: 0.0 else deviationEv
     val limit = if (s.exposureFullyManual) 1.0 else 0.3
@@ -64,6 +63,8 @@ fun shotSummary(s: ShotSettings, frames: Frames, deviationEv: Double, meterEv: D
         ev <= -limit -> "Saldrá oscura (${signedEv(ev)} EV)."
         else -> null
     }
+    // El aviso tiene preferencia: con los dos, la frase no cabría.
+    val metering = if (warning != null || s.exposureFullyManual || s.meteringMode == MeteringMode.AVERAGE) "" else " ${s.meteringMode.summary}"
     return ShotSummary("$what $who$metering", warning)
 }
 

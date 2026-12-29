@@ -39,15 +39,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Pruebas unitarias y APK de depuración
-        env:
-          RAWCAM_CAPTURAS: ${{ runner.temp }}/capturas
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
-
-      # Temporal: capturas de la pantalla con datos inventados, para revisarlas antes de publicar.
-      - name: Capturas
-        run: |
-          cd "$RUNNER_TEMP/capturas"
-          for f in *.jpg; do base64 -w 4000 "$f" | sed "s/^/CAPTURA $f /"; done
 
   # main (o ejecución manual): compila el APK release firmado con la clave de
   # los secretos y lo publica en la release "ultima".
