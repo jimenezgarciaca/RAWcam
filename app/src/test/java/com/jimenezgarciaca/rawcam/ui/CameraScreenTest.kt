@@ -163,7 +163,8 @@ private fun stats(): RawStats {
 private class Scene(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val p = Paint()
-        canvas.drawColor(0xFFE8EEF2.toInt())
+        p.color = 0xFFE8EEF2.toInt()
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
         p.color = 0xFF4C5E52.toInt()
         canvas.drawRect(0f, height * 0.6f, width.toFloat(), height.toFloat(), p)
     }

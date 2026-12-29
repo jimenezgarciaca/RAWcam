@@ -166,7 +166,7 @@ fun CameraScreen(state: CameraUiState, preview: View, actions: CameraActions) {
                 Column(
                     Modifier
                         .fillMaxHeight()
-                        .width(88.dp)
+                        .width(100.dp)
                         .padding(vertical = 10.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.CenterHorizontally,

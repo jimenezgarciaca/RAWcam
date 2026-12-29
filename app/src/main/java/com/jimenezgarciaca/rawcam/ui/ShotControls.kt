@@ -221,7 +221,16 @@ private fun evStep(lens: Lens?): Double =
 /** La rueda del valor elegido y, si procede, el botón que lo devuelve a lo normal. */
 @Composable
 private fun Wheel(state: CameraUiState, actions: CameraActions, landscape: Boolean, modifier: Modifier) {
-    val surface = modifier.clip(RoundedCornerShape(14.dp)).background(WheelSurface)
+    // Sin redondeo donde se une con la primera o la última pestaña.
+    val first = state.panel == Panel.entries.first()
+    val last = state.panel == Panel.entries.last()
+    val shape = RoundedCornerShape(
+        topStart = if (first) 0.dp else 14.dp,
+        topEnd = if (last && !landscape) 0.dp else 14.dp,
+        bottomStart = if (last && landscape) 0.dp else 14.dp,
+        bottomEnd = 14.dp,
+    )
+    val surface = modifier.clip(shape).background(WheelSurface)
     val lens = state.lens
     if (lens == null) {
         Box(surface)
@@ -367,7 +376,7 @@ private fun WheelFrame(
     } else {
         Row(modifier, verticalAlignment = Alignment.CenterVertically) {
             button?.invoke(Modifier.padding(start = 10.dp).height(46.dp).widthIn(min = 58.dp))
-            wheel(Modifier.weight(1f).fillMaxHeight())
+            wheel(Modifier.weight(1f).fillMaxHeight().padding(start = if (button != null) 8.dp else 0.dp))
         }
     }
 }

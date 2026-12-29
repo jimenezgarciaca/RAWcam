@@ -57,7 +57,7 @@ private fun ChoiceRow(title: String, help: String?, content: @Composable () -> U
 private fun SwitchRow(title: String, checked: Boolean, help: String?, onChange: (Boolean) -> Unit) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text(title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
             Switch(checked = checked, onCheckedChange = onChange)
         }
         Help(help)
