@@ -47,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -69,6 +70,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -157,30 +160,36 @@ fun CameraScreen(state: CameraUiState, preview: View, actions: CameraActions) {
             null
         }
     }
+    // Los controles tienen un hueco fijo junto a la imagen: aquí no se aplica la
+    // letra ampliada del sistema, que los cortaría. En Ajustes sí.
+    val density = LocalDensity.current
+    val fixedText = remember(density) { Density(density.density, density.fontScale.coerceAtMost(1f)) }
     Box(Modifier.fillMaxSize().background(Color.Black).graphicsLayer { renderEffect = nightEffect }) {
-        if (landscape) {
-            // Horizontal: visor a la izquierda, controles en medio, disparador en el borde.
-            Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                viewfinder(Modifier.fillMaxHeight().aspectRatio(4f / 3f))
-                ControlArea(state, actions, landscape = true, modifier = Modifier.weight(1f).fillMaxHeight())
-                Column(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(100.dp)
-                        .padding(vertical = 10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    SettingsButton(state)
-                    ShutterButton(state, actions)
-                    LastPhoto(state, actions)
+        CompositionLocalProvider(LocalDensity provides fixedText) {
+            if (landscape) {
+                // Horizontal: visor a la izquierda, controles en medio, disparador en el borde.
+                Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    viewfinder(Modifier.fillMaxHeight().aspectRatio(4f / 3f))
+                    ControlArea(state, actions, landscape = true, modifier = Modifier.weight(1f).fillMaxHeight())
+                    Column(
+                        Modifier
+                            .fillMaxHeight()
+                            .width(92.dp)
+                            .padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        SettingsButton(state)
+                        ShutterButton(state, actions)
+                        LastPhoto(state, actions)
+                    }
                 }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
-                ControlArea(state, actions, landscape = false, modifier = Modifier.weight(1f).fillMaxWidth())
-                BottomRow(state, actions)
+            } else {
+                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
+                    ControlArea(state, actions, landscape = false, modifier = Modifier.weight(1f).fillMaxWidth())
+                    BottomRow(state, actions)
+                }
             }
         }
         if (state.showSettings) SettingsSheet(state, actions)

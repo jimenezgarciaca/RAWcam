@@ -93,14 +93,14 @@ internal fun ControlArea(state: CameraUiState, actions: CameraActions, landscape
         return
     }
     if (landscape) {
-        Column(modifier.padding(start = 10.dp, top = 10.dp, bottom = 6.dp)) {
+        Column(modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp)) {
             Row(Modifier.fillMaxWidth().weight(1f)) {
-                Column(Modifier.weight(1.25f).fillMaxHeight()) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
                     for (p in Panel.entries) ValueTab(p, state, landscape = true, modifier = Modifier.fillMaxWidth().weight(1f))
                 }
                 Wheel(state, actions, landscape = true, modifier = Modifier.weight(1f).fillMaxHeight())
             }
-            Summary(state, Modifier.fillMaxWidth().height(58.dp).padding(top = 6.dp), landscape = true)
+            Summary(state, Modifier.fillMaxWidth().height(66.dp).padding(top = 5.dp), landscape = true)
         }
     } else {
         Column(modifier.padding(start = 8.dp, end = 8.dp, top = 9.dp)) {
@@ -184,9 +184,9 @@ private fun ValueTab(p: Panel, state: CameraUiState, landscape: Boolean, modifie
         if (v.who != null) Text(v.who, color = Dim, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false)
     }
     if (landscape) {
-        Row(tab.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(tab.padding(start = 10.dp), verticalArrangement = Arrangement.Center) {
             name()
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) { value() }
+            value()
         }
     } else {
         Column(tab, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -207,10 +207,10 @@ private fun Summary(state: CameraUiState, modifier: Modifier, landscape: Boolean
                 summary.warning?.let { w -> withStyle(SpanStyle(color = Warn)) { append(" $w") } }
             },
             color = Color(0xFFEDE7F3),
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
+            fontSize = if (landscape) 12.sp else 13.sp,
+            lineHeight = if (landscape) 15.sp else 17.sp,
             textAlign = if (landscape) TextAlign.Start else TextAlign.Center,
-            maxLines = if (landscape) 3 else 2,
+            maxLines = if (landscape) 4 else 2,
         )
     }
 }
@@ -351,7 +351,7 @@ private fun Wheel(state: CameraUiState, actions: CameraActions, landscape: Boole
 @Composable
 private fun Note(text: String, modifier: Modifier, above: @Composable ColumnScope.() -> Unit = {}) {
     Column(
-        modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier.padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

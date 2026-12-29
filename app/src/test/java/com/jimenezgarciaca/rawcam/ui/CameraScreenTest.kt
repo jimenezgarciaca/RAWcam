@@ -11,6 +11,9 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -70,7 +73,11 @@ class CameraScreenTest {
             onReviewDismiss = {}, onReviewSeconds = {},
         )
         rule.setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) { CameraScreen(state, Scene(rule.activity), actions) }
+            // Con la letra del sistema ampliada, que es donde los textos se cortaban.
+            val big = Density(LocalDensity.current.density, 1.3f)
+            CompositionLocalProvider(LocalDensity provides big) {
+                MaterialTheme(colorScheme = darkColorScheme()) { CameraScreen(state, Scene(rule.activity), actions) }
+            }
         }
     }
 
@@ -129,12 +136,21 @@ class CameraScreenTest {
         rule.runOnIdle { state.settings = state.settings.copy(shutterAuto = false, isoAuto = false, exposureNs = 500_000_000L); state.meterEv = 2.6 }
         capture("h3")
         rule.onNodeWithText("Espera").assertIsDisplayed()
+        // La frase más larga y el valor más ancho.
+        rule.runOnIdle {
+            state.frames = Frames.HDR7
+            state.settings = state.settings.copy(isoAuto = true, exposureNs = 125_000L)
+            state.planned = 125_000L to 10666
+            state.plannedDeviationEv = -1.5
+        }
+        rule.onNodeWithText("Velocidad").performClick()
+        capture("h4")
     }
 }
 
-// Lo que queda en el Pixel 8 sin la cámara perforada ni la barra de gestos.
-private const val PORTRAIT = "w412dp-h846dp-port-hdpi"
-private const val LANDSCAPE = "w846dp-h388dp-land-hdpi"
+// Lo que queda en el Pixel 8 sin la cámara perforada ni la barra de tres botones.
+private const val PORTRAIT = "w411dp-h816dp-port-hdpi"
+private const val LANDSCAPE = "w816dp-h411dp-land-hdpi"
 
 private fun lens(id: String, label: String, focal: Int, front: Boolean = false): Lens {
     val chars = ShadowCameraCharacteristics.newCameraCharacteristics()
