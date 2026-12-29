@@ -282,7 +282,7 @@ private fun Wheel(state: CameraUiState, actions: CameraActions, landscape: Boole
             val stepEv = evStep(lens)
             when {
                 s.exposureFullyManual -> Note("Pon la velocidad o el ISO en Auto para ajustarlo", surface) {
-                    if (!landscape) MeterBar(state.meterEv, Modifier.fillMaxWidth().height(28.dp))
+                    if (!landscape) MeterBar(state.meterEv, Modifier.fillMaxWidth().height(26.dp))
                 }
                 range == null || range.lower == range.upper -> Note("Esta cámara no permite ajustar el brillo", surface)
                 else -> {
@@ -351,12 +351,12 @@ private fun Wheel(state: CameraUiState, actions: CameraActions, landscape: Boole
 @Composable
 private fun Note(text: String, modifier: Modifier, above: @Composable ColumnScope.() -> Unit = {}) {
     Column(
-        modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         above()
-        Text(text, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, textAlign = TextAlign.Center)
+        Text(text, color = Color.White, fontSize = 12.sp, lineHeight = 15.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -522,7 +522,7 @@ private fun <T> Dial(
             }
         }
         if (!words) {
-            drawLine(accent, at(center, cross - 24.dp.toPx()), at(center, cross), 3.dp.toPx())
+            drawLine(accent, at(center, cross - (if (vertical) 16.dp else 24.dp).toPx()), at(center, cross), 3.dp.toPx())
         } else if (vertical) {
             for (d in listOf(-19.dp.toPx(), 19.dp.toPx())) drawLine(accent, at(center + d, 8.dp.toPx()), at(center + d, cross - 8.dp.toPx()), 2.dp.toPx())
         } else {
