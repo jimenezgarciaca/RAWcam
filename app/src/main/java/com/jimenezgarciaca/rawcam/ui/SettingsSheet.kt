@@ -37,6 +37,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jimenezgarciaca.rawcam.camera.MeteringMode
 import kotlin.math.abs
 
 /** Fila de ajustes: título, opciones (desplazables si no caben) y, si se acaba de tocar, qué hace. */
@@ -73,7 +74,7 @@ private fun SectionTitle(text: String) {
     Text(text, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
 }
 
-/** Ajustes que no cambian de una foto a otra. Lo del próximo disparo está en "Disparo". */
+/** Ajustes que no cambian de una foto a otra. Lo del próximo disparo está en la rueda. */
 @Composable
 internal fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
     val s = state.settings
@@ -124,6 +125,14 @@ internal fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             }
 
             SectionTitle("Cuando la app elige velocidad e ISO")
+            ChoiceRow("Dónde mide la luz", help("metering", s.meteringMode.help)) {
+                for (m in MeteringMode.entries) {
+                    Pill(m.label, selected = s.meteringMode == m) {
+                        touched = "metering"
+                        actions.onSettings(state.settings.copy(meteringMode = m))
+                    }
+                }
+            }
             ChoiceRow("ISO máximo en automático", help("iso", "La app no pasa de aquí. Por encima de ${analog ?: 666} no se gana detalle: es como aclarar la foto en darktable.")) {
                 val options = listOf(0 to (analog?.toString() ?: "Normal"), 1600 to "1600", 3200 to "3200", -1 to "Sin límite")
                 for ((v, label) in options) {
@@ -133,7 +142,7 @@ internal fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
                     }
                 }
             }
-            ChoiceRow("Velocidad más lenta antes de subir el ISO", help("speed", "Si las fotos salen movidas, elige una más rápida. No afecta a la prioridad ISO mínimo.")) {
+            ChoiceRow("Velocidad más lenta antes de subir el ISO", help("speed", "Si las fotos salen movidas, elige una más rápida.")) {
                 for (d in listOf(30, 60, 125, 250)) {
                     val ns = 1_000_000_000L / d
                     Pill("1/$d", selected = abs(s.minShutterNs - ns) < ns / 20) {
@@ -144,6 +153,19 @@ internal fun SettingsSheet(state: CameraUiState, actions: CameraActions) {
             }
 
             SectionTitle("Al disparar")
+            ChoiceRow("Diferencia de luz entre las fotos del HDR", help("step", "Solo se usa con Fotos en HDR. Cuanta más diferencia, más contraste abarca.")) {
+                for ((thirds, label) in listOf(2 to "0,7 EV", 3 to "1 EV", 6 to "2 EV")) {
+                    Pill(label, selected = state.hdrStepThirds == thirds) {
+                        touched = "step"
+                        actions.onHdrStep(thirds)
+                    }
+                }
+            }
+            SwitchRow(
+                "Pedir después una foto con el objetivo tapado",
+                state.darkFrame,
+                help("dark", "Sirve para quitar en el ordenador los puntos brillantes de las fotos largas."),
+            ) { touched = "dark"; actions.onDarkFrame(it) }
             ChoiceRow("Ver la foto al disparar", help("review", "La foto ocupa el visor ese tiempo, con lo quemado parpadeando en rojo.")) {
                 for (v in REVIEW_OPTIONS) {
                     val label = when (v) {

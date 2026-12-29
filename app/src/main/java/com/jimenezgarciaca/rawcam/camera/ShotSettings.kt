@@ -22,8 +22,6 @@ data class ShotSettings(
     val autoIsoMax: Int = 0,
     /** Velocidad más lenta antes de subir el ISO en automático. */
     val minShutterNs: Long = 16_666_666L,
-    /** Automático con ISO mínimo y el tiempo que haga falta, en vez de velocidad rápida. */
-    val minIso: Boolean = false,
     /** Exposición bloqueada mientras se mantiene el disparador: la medición no se actualiza. */
     val aeLocked: Boolean = false,
 ) {
@@ -35,18 +33,18 @@ data class ShotSettings(
  * Cómo se mide la luz sobre el RAW. [tag] es lo que se guarda en los metadatos
  * de la foto: no cambia aunque cambie el nombre en la app.
  */
-enum class MeteringMode(val label: String, val tag: String, val help: String) {
+enum class MeteringMode(val label: String, val tag: String, val help: String, val summary: String) {
     /** Media de toda la imagen. */
-    AVERAGE("Toda", "Media", "media de la imagen. Con mucho cielo, el resto sale oscuro."),
+    AVERAGE("Toda", "Media", "Media de toda la imagen. Con mucho cielo, el resto sale oscuro.", ""),
 
     /** Media con más peso en el centro. */
-    CENTER("Centro", "Centro", "da más peso a lo que está en el centro."),
+    CENTER("Centro", "Centro", "Da más peso a lo que está en el centro.", "Mide el centro."),
 
     /** Zona pequeña alrededor del punto de enfoque (el centro si no se ha elegido). */
-    SPOT("Punto", "Puntual", "solo mide donde enfocas. Toca la imagen para moverlo."),
+    SPOT("Punto", "Puntual", "Solo mide donde enfocas. Toca la imagen para moverlo.", "Mide donde enfocas."),
 
     /** Lleva las luces cerca de la saturación. */
-    HIGHLIGHTS("Sin quemar", "Luces", "toda la luz posible sin quemar lo más claro. El resto puede salir oscuro."),
+    HIGHLIGHTS("Sin quemar", "Luces", "Toda la luz posible sin quemar lo más claro. El resto puede salir oscuro.", "Mide sin quemar."),
 }
 
 /** Última exposición medida por el AE. */

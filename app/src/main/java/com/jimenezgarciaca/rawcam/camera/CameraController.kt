@@ -564,15 +564,21 @@ class CameraController(private val context: Context) {
             else -> s.autoIsoMax.toDouble().coerceAtMost(isoMax)
         }.coerceAtLeast(isoMin)
         if (s.exposureFullyAuto) {
-            val program = autoExposure(
-                product, isoMin, analog, isoCap,
-                handheldNs = s.minShutterNs.toDouble(),
-                slowestNs = SLOWEST_AUTO_SHUTTER_NS.toDouble(),
-                longestNs = expRange?.upper?.toDouble() ?: 1e9,
-                minIso = s.minIso,
-            )
-            exposure = program.first
-            iso = program.second
+            // Programa: ISO mínimo hasta la velocidad mínima a pulso; después ISO
+            // hasta el analógico; después velocidad hasta 1/15 s; después ISO
+            // digital hasta el techo; por último, velocidades más lentas.
+            val handheld = s.minShutterNs.toDouble()
+            exposure = (product / isoMin).coerceAtMost(handheld)
+            iso = product / exposure
+            val firstCap = minOf(analog, isoCap)
+            if (iso > firstCap) {
+                exposure = (product / firstCap).coerceIn(handheld, maxOf(handheld, SLOWEST_AUTO_SHUTTER_NS.toDouble()))
+                iso = product / exposure
+            }
+            if (iso > isoCap) {
+                exposure = product / isoCap
+                iso = isoCap
+            }
         } else {
             exposure = if (s.shutterAuto) product / s.iso else s.exposureNs.toDouble()
             iso = s.iso.toDouble()

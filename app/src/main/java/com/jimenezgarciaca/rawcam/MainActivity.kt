@@ -38,10 +38,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.jimenezgarciaca.rawcam.camera.Series
 import com.jimenezgarciaca.rawcam.camera.SeriesKind
-import com.jimenezgarciaca.rawcam.camera.ShootMode
 import com.jimenezgarciaca.rawcam.camera.Shot
 import com.jimenezgarciaca.rawcam.camera.CameraController
-import com.jimenezgarciaca.rawcam.camera.ModeOptions
+import com.jimenezgarciaca.rawcam.camera.Frames
 import com.jimenezgarciaca.rawcam.camera.PhotoMeta
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
 import com.jimenezgarciaca.rawcam.camera.TIMER_STILL
@@ -131,8 +130,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onTapFocus = { u: Float, v: Float -> moveFocus(u, v, lock = false) },
             onLockFocus = { u: Float, v: Float -> moveFocus(u, v, lock = true) },
             onResetFocus = ::resetFocus,
-            onMode = ::changeMode,
-            onOptions = ::changeOptions,
+            onFrames = { f: Frames -> state.frames = f; prefs.save(state) },
+            onTimer = { t: Int -> state.timer = t; prefs.save(state) },
+            onHdrStep = { thirds: Int -> state.hdrStepThirds = thirds; prefs.save(state) },
+            onDarkFrame = { v: Boolean -> state.darkFrame = v; prefs.save(state) },
+            onHistogram = { v: Boolean -> state.showHistogram = v; prefs.save(state) },
             onGrid = { v: Boolean -> state.showGrid = v; prefs.save(state) },
             onLevel = { v: Boolean -> state.showLevel = v; prefs.save(state) },
             onDiagnostics = { startActivity(Intent(this, DiagnosticsActivity::class.java)) },
@@ -330,25 +332,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (state.magnify > 1) applyMagnify(1, 0.5f, 0.5f)
         }
         updatePlanned()
-        prefs.save(state)
-    }
-
-    /** Cambia de modo: cada uno recupera sus ajustes y opciones. */
-    private fun changeMode(m: ShootMode) {
-        if (m == state.mode || shootJob?.isActive == true) return
-        val current = state.settings.copy(aeLocked = false)
-        state.modeSettings = state.modeSettings + (state.mode to current)
-        state.mode = m
-        state.option = m.options.first()
-        state.optionTouched = false
-        // El techo de ISO y la velocidad a pulso son de Ajustes: valen para todos los modos.
-        changeSettings(
-            state.modeSettings.getValue(m).copy(autoIsoMax = current.autoIsoMax, minShutterNs = current.minShutterNs),
-        )
-    }
-
-    private fun changeOptions(o: ModeOptions) {
-        state.modeOptions = state.modeOptions + (state.mode to o)
         prefs.save(state)
     }
 
@@ -588,23 +571,27 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     shootDark(dark)
                     return@launch
                 }
-                val options = state.options
-                if (options.timer == TIMER_STILL) {
+                if (state.timer == TIMER_STILL) {
                     state.busyMessage = "Esperando a que el móvil esté quieto…"
                     if (!waitUntilStill()) state.message = "El móvil no se ha quedado quieto: disparo igualmente"
                 } else {
-                    for (i in options.timer downTo 1) {
+                    for (i in state.timer downTo 1) {
                         state.countdown = i
                         delay(1000)
                     }
                 }
                 state.countdown = 0
-                val series = when (state.mode) {
-                    ShootMode.HDR -> Series(SeriesKind.BRACKET, count = options.frames, stepEv = options.stepThirds / 3.0)
-                    ShootMode.DENOISE -> Series(SeriesKind.STACK, count = options.frames)
+                val frames = state.frames
+                val series = when (frames.kind) {
+                    SeriesKind.BRACKET -> Series(SeriesKind.BRACKET, count = frames.count, stepEv = state.hdrStepThirds / 3.0)
+                    SeriesKind.STACK -> Series(SeriesKind.STACK, count = frames.count)
                     else -> Series(SeriesKind.SINGLE)
                 }
-                val seriesName = if (series.kind == SeriesKind.SINGLE) null else state.mode.label
+                val seriesName = when (frames.kind) {
+                    SeriesKind.BRACKET -> "HDR"
+                    SeriesKind.STACK -> "Fotos iguales"
+                    else -> null
+                }
                 state.busyMessage = seriesName?.let { "$it: ${series.count} fotos…" } ?: "Guardando…"
                 val lens = state.lens
                 val tags = buildList {
@@ -646,7 +633,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 // Foto tapada: se pide tapar el objetivo y se hace con el siguiente disparo.
                 val base = outcome.base
-                if (options.dark && base?.exposureNs != null && base.iso != null) {
+                if (state.darkFrame && base?.exposureNs != null && base.iso != null) {
                     state.darkPending = DarkPending(base.exposureNs, base.iso, outcome.folder, outcome.baseName, state.lensId)
                 }
             } catch (e: CancellationException) {

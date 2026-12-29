@@ -1,6 +1,7 @@
 package com.jimenezgarciaca.rawcam.ui
 
 import android.hardware.camera2.CameraMetadata
+import android.view.View
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -22,6 +22,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -36,8 +37,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -62,25 +60,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.jimenezgarciaca.rawcam.camera.ModeOptions
+import com.jimenezgarciaca.rawcam.camera.Frames
 import com.jimenezgarciaca.rawcam.camera.RawAnalyzer
 import com.jimenezgarciaca.rawcam.camera.RawStats
-import com.jimenezgarciaca.rawcam.camera.ShootMode
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
-import com.jimenezgarciaca.rawcam.camera.chipsFor
 import com.jimenezgarciaca.rawcam.camera.shutterLabel
 import com.jimenezgarciaca.rawcam.review.ReviewFormat
 import com.jimenezgarciaca.rawcam.review.asRawStats
@@ -98,8 +93,11 @@ class CameraActions(
     val onTapFocus: (Float, Float) -> Unit,
     val onLockFocus: (Float, Float) -> Unit,
     val onResetFocus: () -> Unit,
-    val onMode: (ShootMode) -> Unit,
-    val onOptions: (ModeOptions) -> Unit,
+    val onFrames: (Frames) -> Unit,
+    val onTimer: (Int) -> Unit,
+    val onHdrStep: (Int) -> Unit,
+    val onDarkFrame: (Boolean) -> Unit,
+    val onHistogram: (Boolean) -> Unit,
     val onGrid: (Boolean) -> Unit,
     val onLevel: (Boolean) -> Unit,
     val onDiagnostics: () -> Unit,
@@ -125,9 +123,10 @@ class CameraActions(
 
 internal val Faint = Color(0x29FFFFFF)
 internal val Dim = Color(0xFFBDBDBD)
+private val HistogramLabel = Color(0xFFD5D2DA)
 
 @Composable
-fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActions) {
+fun CameraScreen(state: CameraUiState, preview: View, actions: CameraActions) {
     LaunchedEffect(state.message) {
         if (state.message != null) {
             delay(3500)
@@ -163,35 +162,23 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
             // Horizontal: visor a la izquierda, controles en medio, disparador en el borde.
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 viewfinder(Modifier.fillMaxHeight().aspectRatio(4f / 3f))
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(horizontal = 8.dp),
-                ) {
-                    CompactHistogram(state)
-                    ControlArea(state, actions, landscape = true, modifier = Modifier.weight(1f).fillMaxWidth())
-                }
+                ControlArea(state, actions, landscape = true, modifier = Modifier.weight(1f).fillMaxHeight())
                 Column(
                     Modifier
                         .fillMaxHeight()
-                        .width(84.dp)
-                        .padding(vertical = 8.dp),
+                        .width(88.dp)
+                        .padding(vertical = 10.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     SettingsButton(state)
-                    OptionsButton(state)
                     ShutterButton(state, actions)
-                    // Con el móvil girado, debajo del disparador es "a su derecha".
                     LastPhoto(state, actions)
-                    FrontButton(state, actions)
                 }
             }
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 viewfinder(Modifier.fillMaxWidth().aspectRatio(3f / 4f))
-                HistogramBar(state)
                 ControlArea(state, actions, landscape = false, modifier = Modifier.weight(1f).fillMaxWidth())
                 BottomRow(state, actions)
             }
@@ -201,7 +188,7 @@ fun CameraScreen(state: CameraUiState, preview: PreviewView, actions: CameraActi
 }
 
 @Composable
-private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: CameraActions, modifier: Modifier) {
+private fun Viewfinder(state: CameraUiState, preview: View, actions: CameraActions, modifier: Modifier) {
     Box(modifier) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         val magnified = state.magnify > 1
@@ -254,27 +241,9 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 modifier = Modifier.align(Alignment.Center),
             )
         }
-        // Cómo se va a disparar, arriba a la izquierda. Debajo van los avisos.
-        val chips = if (state.hasPermission && state.quickReview == null) {
-            chipsFor(state.mode, state.settings, state.options)
-        } else {
-            emptyList()
-        }
-        val topOverlayPad = 8.dp + 36.dp * chips.chunked(CHIPS_PER_ROW).size
-        if (chips.isNotEmpty()) ShotChips(chips, state, Modifier.align(Alignment.TopStart).padding(8.dp))
-        if (magnified) {
-            Text(
-                "Lupa ×${state.magnify}" + if (state.magnifySensor) "" else " (visor)",
-                color = Color(0xFF4CAF50),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(start = 8.dp, end = 8.dp, top = topOverlayPad)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x99000000))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+        // Con enfoque manual, la lupa para afinarlo.
+        if (state.hasPermission && state.quickReview == null && (magnified || (state.panel == Panel.FOCUS && !state.settings.focusAuto))) {
+            MagnifyButton(state, actions, Modifier.align(Alignment.TopStart).padding(10.dp))
         }
         // Foto tapada pendiente: se pide tapar el objetivo; el siguiente disparo lo hace.
         state.darkPending?.let { dark ->
@@ -298,17 +267,11 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 Pill("Omitir", selected = false, onClick = actions.onSkipDark)
             }
         }
-        // Objetivos y, debajo, modos: dentro del visor, abajo en el centro.
+        // Las cámaras, dentro del visor, abajo en el centro.
         if (state.hasPermission && state.quickReview == null) {
-            Column(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                LensSelector(state, actions)
-                ModeStrip(state, actions)
-            }
+            LensSelector(state, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
         }
+        if (state.hasPermission) Histogram(state, actions, Modifier.align(Alignment.TopEnd).padding(10.dp))
         val overlay = state.busyMessage ?: state.message
         if (overlay != null) {
             Text(
@@ -317,7 +280,7 @@ private fun Viewfinder(state: CameraUiState, preview: PreviewView, actions: Came
                 fontSize = 13.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(start = 8.dp, end = 8.dp, top = topOverlayPad)
+                    .padding(start = 8.dp, end = 8.dp, top = 112.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xAA000000))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -443,32 +406,41 @@ private fun smooth(values: IntArray): FloatArray = FloatArray(values.size) { i -
  * derecha, una línea por paso). Una sola curva: cada bloque cuenta por su
  * canal más alto, el primero en saturar. A la
  * izquierda, porcentaje en negro; a la derecha, margen hasta saturar o
- * porcentaje quemado.
+ * porcentaje quemado. Va sobre la imagen; un toque lo quita o lo pone.
  */
 @Composable
-private fun HistogramBar(state: CameraUiState) {
+private fun Histogram(state: CameraUiState, actions: CameraActions, modifier: Modifier) {
+    val shape = if (state.showHistogram) RoundedCornerShape(12.dp) else CircleShape
+    val box = modifier.clip(shape).background(Color(0x9E000000))
+    if (!state.showHistogram) {
+        Box(
+            box
+                .size(44.dp)
+                .clickable(role = Role.Button) { actions.onHistogram(true) }
+                .semantics { contentDescription = "Mostrar el histograma" },
+            contentAlignment = Alignment.Center,
+        ) { GlyphIcon(Glyph.HISTOGRAM, Color.White) }
+        return
+    }
     val stats = shownStats(state)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(
+        box
+            .width(160.dp)
+            .clickable(role = Role.Button, onClickLabel = "Quitar el histograma") { actions.onHistogram(false) }
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(Modifier.width(56.dp)) { ShadowText(stats) }
-        HistogramCanvas(stats, Modifier.weight(1f).fillMaxHeight())
-        Box(Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) { ClipText(stats) }
+        HistogramCanvas(stats, Modifier.fillMaxWidth().height(40.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            ShadowText(stats)
+            ClipText(stats)
+        }
     }
 }
 
 @Composable
 private fun HistogramCanvas(stats: RawStats?, modifier: Modifier) {
-    Canvas(
-        modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(Color(0xFF121416)),
-    ) {
+    Canvas(modifier) {
         val st = stats ?: return@Canvas
         val bins = st.histogram.size
         val span = RawAnalyzer.EV_SPAN.toInt()
@@ -499,8 +471,8 @@ private fun HistogramCanvas(stats: RawStats?, modifier: Modifier) {
 @Composable
 private fun ShadowText(stats: RawStats?) {
     Column {
-        Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 13.sp, maxLines = 1)
-        Text("en negro", color = Dim, fontSize = 11.sp, maxLines = 1)
+        Text(stats?.let { percentText(it.shadowFraction) } ?: "—", color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1)
+        Text("en negro", color = HistogramLabel, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
     }
 }
 
@@ -516,32 +488,11 @@ private fun ClipText(stats: RawStats?) {
                 headroom != null -> "+" + String.format(Locale.ROOT, "%.1f", headroom).replace('.', ',') + " EV"
                 else -> "—"
             },
-            color = if (clipped) Color(0xFFFF5252) else Color.White,
-            fontSize = 13.sp,
+            color = if (clipped) Color(0xFFFF9A90) else Color.White,
+            fontSize = 12.sp, lineHeight = 14.sp,
             maxLines = 1,
         )
-        Text(if (clipped) "quemado" else "hasta quemar", color = if (clipped) Color(0xFFFF5252) else Dim, fontSize = 11.sp, maxLines = 1)
-    }
-}
-
-/** Histograma para horizontal: el gráfico a todo el ancho y, debajo, lo que queda en negro y lo quemado. */
-@Composable
-private fun CompactHistogram(state: CameraUiState) {
-    val stats = shownStats(state)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-    ) {
-        HistogramCanvas(stats, Modifier.fillMaxWidth().height(32.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            ShadowText(stats)
-            ClipText(stats)
-        }
+        Text(if (clipped) "quemado" else "hasta quemar", color = if (clipped) Color(0xFFFF9A90) else HistogramLabel, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
     }
 }
 
@@ -679,99 +630,6 @@ internal fun Pill(text: String, selected: Boolean, color: Color = Color.White, o
     }
 }
 
-/**
- * Rueda de valores, como el dial de una cámara: avanza un valor (tercio de
- * paso) cada [stepDp] de arrastre, con un toque háptico. Solo los pasos
- * completos llevan número. Si el parámetro está en automático, la rueda
- * arranca en el valor que se está aplicando.
- * Los valores altos quedan a la derecha y se arrastra hacia la izquierda para
- * subir: la regla sigue al dedo.
- */
-@Composable
-internal fun <T> Dial(
-    values: List<T>,
-    current: Int,
-    auto: Boolean,
-    label: (T) -> String,
-    isMajor: (T) -> Boolean,
-    onChange: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    colorFor: (T) -> Color = { Color.White },
-) {
-    if (values.isEmpty()) return
-    val haptic = LocalHapticFeedback.current
-    val textMeasurer = rememberTextMeasurer()
-    val stepPx = with(LocalDensity.current) { 14.dp.toPx() }
-    val onChangeState = rememberUpdatedState(onChange)
-    var index by remember(values) { mutableStateOf(current.coerceIn(0, values.lastIndex)) }
-    var dragging by remember { mutableStateOf(false) }
-    var offset by remember { mutableStateOf(0f) }
-    // Si el valor cambia desde fuera (automático), la rueda lo sigue cuando no se está arrastrando.
-    LaunchedEffect(current, values) {
-        if (!dragging) index = current.coerceIn(0, values.lastIndex)
-    }
-    // amount > 0 desplaza la regla hacia valores más bajos.
-    fun drag(amount: Float) {
-        offset += amount
-        var moved = false
-        while (offset <= -stepPx && index < values.lastIndex) {
-            offset += stepPx
-            index++
-            moved = true
-        }
-        while (offset >= stepPx && index > 0) {
-            offset -= stepPx
-            index--
-            moved = true
-        }
-        if ((index == 0 && offset > 0f) || (index == values.lastIndex && offset < 0f)) offset = 0f
-        if (moved) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onChangeState.value(index)
-        }
-    }
-    fun end() {
-        dragging = false
-        offset = 0f
-    }
-    val accent = Accent
-    Canvas(
-        modifier.pointerInput(values) {
-            detectHorizontalDragGestures(
-                onDragStart = { dragging = true },
-                onDragEnd = { end() },
-                onDragCancel = { end() },
-            ) { change, amount ->
-                change.consume()
-                drag(amount)
-            }
-        },
-    ) {
-        val stroke = 1.5.dp.toPx()
-        val marker = if (auto) Dim else accent
-        val cx = size.width / 2f
-        for (i in values.indices) {
-            val x = cx + (i - index) * stepPx + offset
-            if (x < -40f || x > size.width + 40f) continue
-            val value = values[i]
-            val major = isMajor(value)
-            val base = colorFor(value)
-            val fade = (1f - kotlin.math.abs(x - cx) / (size.width / 2f)).coerceIn(0.15f, 1f)
-            val tickColor = base.copy(alpha = fade * if (major) 0.9f else 0.5f)
-            val tick = if (major) size.height * 0.32f else size.height * 0.18f
-            drawLine(tickColor, Offset(x, size.height - tick), Offset(x, size.height), stroke)
-            if (major) {
-                val text = textMeasurer.measure(
-                    label(value),
-                    TextStyle(color = base.copy(alpha = fade), fontSize = 12.sp),
-                )
-                drawText(text, topLeft = Offset(x - text.size.width / 2f, 2.dp.toPx()))
-            }
-        }
-        drawLine(marker, Offset(cx, size.height * 0.45f), Offset(cx, size.height), 2.5.dp.toPx())
-    }
-}
-
 /** Índice del valor más cercano (en escala logarítmica) a [target]. */
 internal fun nearestIndex(values: List<Double>, target: Double?): Int {
     if (target == null || target <= 0.0 || values.isEmpty()) return 0
@@ -789,44 +647,63 @@ internal fun nearestIndex(values: List<Double>, target: Double?): Int {
 
 internal fun CameraUiState.busy(): Boolean = busyMessage != null || countdown > 0
 
+/** Las cámaras traseras, por su focal, y la frontal. Subrayada, la que se usa. */
 @Composable
-private fun LensSelector(state: CameraUiState, actions: CameraActions) {
-    val backLenses = state.lenses.filter { !it.isFront }
-    if (backLenses.size < 2 || state.lens?.isFront == true) return
-    val busy = state.busy()
-    // Botón segmentado de Material 3: el objetivo elegido, con el color dinámico.
-    val outline = Color(0x59FFFFFF)
-    val accent = Accent
-    val onAccent = OnAccent
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0x73000000))
-            .border(1.dp, outline, RoundedCornerShape(50)),
-    ) {
-        backLenses.forEachIndexed { i, lens ->
-            val selected = lens.id == state.lensId
-            if (i > 0) Box(Modifier.width(1.dp).height(44.dp).background(outline))
-            Row(
-                Modifier
-                    .height(44.dp)
-                    .widthIn(min = 44.dp)
-                    .background(if (selected) accent else Color.Transparent)
-                    .clickable(enabled = !busy) { actions.onLens(lens.id) }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    // Focal equivalente, como en una réflex: 13, 24 y 49 mm.
-                    lens.focalMm?.let { "$it mm" } ?: lens.label,
-                    maxLines = 1,
-                    softWrap = false,
-                    color = if (selected) onAccent else Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
+private fun LensSelector(state: CameraUiState, actions: CameraActions, modifier: Modifier) {
+    val front = state.lenses.any { it.isFront }
+    val back = state.lenses.filter { !it.isFront }
+    if (state.lenses.size < 2) return
+    val enabled = !state.busy()
+    @Composable
+    fun item(text: String, selected: Boolean, onClick: () -> Unit) {
+        Box(
+            Modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(50))
+                .clickable(enabled = enabled && !selected, role = Role.Tab, onClick = onClick)
+                .semantics { this.selected = selected }
+                .padding(horizontal = 13.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text,
+                color = if (selected) Color.White else Color(0xFFD5D5D5),
+                fontSize = 14.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                textDecoration = if (selected) TextDecoration.Underline else null,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
+    }
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x8C000000))
+            .padding(horizontal = 6.dp),
+    ) {
+        // Focal equivalente, como en una réflex: 13, 24 y 49 mm.
+        for (lens in back) item(lens.focalMm?.let { "$it mm" } ?: lens.label, lens.id == state.lensId) { actions.onLens(lens.id) }
+        if (front) item("Frontal", state.lens?.isFront == true, actions.onToggleFront)
+    }
+}
+
+/** Amplía el centro del visor ×5 y ×10 para comprobar el enfoque. */
+@Composable
+private fun MagnifyButton(state: CameraUiState, actions: CameraActions, modifier: Modifier) {
+    Row(
+        modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x9E000000))
+            .clickable(role = Role.Button, onClick = actions.onMagnify)
+            .padding(start = 10.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        GlyphIcon(Glyph.ZOOM, Color.White, 20.dp)
+        val source = if (state.magnify > 1 && !state.magnifySensor) " (visor)" else ""
+        Text(magnifyLabel(state.magnify) + source, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -873,8 +750,8 @@ internal fun ShutterButton(state: CameraUiState, actions: CameraActions) {
         contentAlignment = Alignment.Center,
     ) {
         // En una serie, cuántas fotos va a hacer.
-        if (state.options.frames > 1) {
-            Text("${state.options.frames}", color = Color(0xFF1D1B20), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        if (state.frames.count > 1) {
+            Text("${state.frames.count}", color = Color(0xFF1D1B20), fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1011,8 +888,8 @@ private fun QuickReviewOverlay(review: QuickReview, actions: CameraActions) {
                 color = Color.White,
                 fontSize = 13.sp,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
+                    .align(Alignment.TopStart)
+                    .padding(start = 12.dp, top = 50.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0x8C000000))
                     .padding(horizontal = 10.dp, vertical = 6.dp),

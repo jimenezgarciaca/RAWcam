@@ -313,7 +313,7 @@ private fun EntryPage(
     val photo = result?.getOrNull()
     val title = when (entry.kind) {
         EntryKind.BRACKET -> "HDR · ${entry.photos.size} fotos"
-        EntryKind.STACK -> "Menos ruido · ${entry.photos.size} fotos"
+        EntryKind.STACK -> "Fotos iguales · ${entry.photos.size} fotos"
         EntryKind.OTHER -> entry.folder ?: ""
         EntryKind.SINGLE -> photo?.let { ReviewFormat.date(it.details) } ?: ""
     }

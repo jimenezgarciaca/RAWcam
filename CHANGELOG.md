@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.7.0
+
+- Una sola rueda para todo: Brillo, Velocidad, ISO, Foco, Fotos y Espera están siempre a la vista y la rueda cambia el elegido. Sin modos ni opciones de disparo aparte: el HDR y las fotos iguales se eligen en Fotos.
+
+- Velocidad, ISO y Foco dicen si los pone la app o están fijos, y una frase resume qué va a pasar al disparar.
+
+- Histograma sobre la imagen, arriba a la derecha; un toque lo quita o lo pone.
+
+- La cámara frontal está junto a los objetivos. Dónde se mide la luz, la diferencia del HDR y la foto con el objetivo tapado están en Ajustes.
+
 ## 0.6.0
 
 - Cuatro modos en una tira bajo los objetivos: Automático, Manual, HDR (fotos con distinta luz) y Menos ruido (fotos iguales). Cada modo recuerda sus opciones.
