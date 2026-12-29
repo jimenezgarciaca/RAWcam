@@ -220,6 +220,8 @@ class DngInfo(
 
             val black = blackLevels(raw)
             val white = raw.int(TAG_WHITE) ?: ifd0.int(TAG_WHITE) ?: throw DngException("falta el nivel de blanco")
+            // Las tablas del revelado tienen una casilla por valor: con 16 bits no puede haber más.
+            if (white > 0xFFFF) throw DngException("nivel de blanco no admitido")
             if (white <= black.max()) throw DngException("niveles de negro y blanco incoherentes")
 
             val neutral = ifd0[TAG_AS_SHOT_NEUTRAL]?.doubles()?.takeIf { it.size == 3 && it.all { v -> v > 0 } }

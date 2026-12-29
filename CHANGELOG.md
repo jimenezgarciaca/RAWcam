@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.5.1
+
+- Correcciones de la revisión de seguridad y eficiencia. Dependencias actualizadas.
+
 ## 0.5.0
 
 - Material You: color dinámico del sistema en lo seleccionado (objetivo, botón abierto, rueda, AUTO, INFO, miniatura) en lugar del ámbar; chips, botón segmentado, hoja de ajustes y botones de Material 3; iconos en lugar de símbolos de texto. El negro alrededor de la imagen se mantiene. El ámbar queda para los avisos y el rojo para el quemado y el borrado.

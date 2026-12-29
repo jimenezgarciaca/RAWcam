@@ -156,7 +156,7 @@ class ReviewActivity : ComponentActivity() {
             model.loaded = true
             // Se olvidan las fotos que ya no están.
             val ids = entries.flatMap { e -> e.all.map { it.id } }.toSet()
-            model.photos.keys.filter { it !in ids }.forEach { model.photos.remove(it) }
+            model.forgetExcept(ids)
         }
     }
 
@@ -195,6 +195,12 @@ class ReviewModel {
         order.remove(id)
         order.addLast(id)
         while (order.size > CACHE) photos.remove(order.removeFirst())
+    }
+
+    /** Olvida las fotos que no están en [ids]; también de [order], para no gastar huecos de la caché. */
+    fun forgetExcept(ids: Set<Long>) {
+        photos.keys.filter { it !in ids }.forEach { photos.remove(it) }
+        order.retainAll(ids)
     }
 
     fun close() = scope.cancel()
