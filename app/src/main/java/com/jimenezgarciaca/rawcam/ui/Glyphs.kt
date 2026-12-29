@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
  * Iconos de trazo dibujados a mano, sobre una rejilla de 24 como los de
  * Material Symbols, para no añadir la librería de iconos.
  */
-enum class Glyph { FLIP, TUNE, BACK, DELETE, INFO, CHECK, ZOOM }
+enum class Glyph { FLIP, SETTINGS, SHOT, FRAMES, TIMER, PRIORITY, METER, COVERED, BACK, DELETE, INFO, CHECK, ZOOM }
 
 /** Color dinámico de Material You para lo seleccionado; los avisos van en colores fijos. */
 val Accent: Color
@@ -67,13 +67,50 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
             arc(12f, 12f, 7.5f, 20f, 130f)
             line(19f to 18.5f, 19f to 14.5f, 15f to 14.5f)
         }
-        Glyph.TUNE -> {
-            line(4f to 7f, 13f to 7f)
-            line(19f to 7f, 20f to 7f)
-            drawCircle(color, 2.2f * u, p(16f, 7f), style = stroke)
-            line(4f to 17f, 7f to 17f)
-            line(13f to 17f, 20f to 17f)
-            drawCircle(color, 2.2f * u, p(10f, 17f), style = stroke)
+        Glyph.SETTINGS -> {
+            drawCircle(color, 3.2f * u, p(12f, 12f), style = stroke)
+            for (k in 0 until 8) {
+                val a = Math.toRadians(k * 45.0)
+                val dx = Math.cos(a).toFloat()
+                val dy = Math.sin(a).toFloat()
+                line(12f + dx * 6.2f to 12f + dy * 6.2f, 12f + dx * 9f to 12f + dy * 9f)
+            }
+        }
+        Glyph.SHOT -> {
+            // Diafragma: cómo va a disparar.
+            drawCircle(color, 9f * u, p(12f, 12f), style = stroke)
+            for (k in 0 until 6) {
+                val a = Math.toRadians(k * 60.0)
+                val b = Math.toRadians(k * 60.0 + 100.0)
+                line(
+                    12f + 9f * Math.cos(a).toFloat() to 12f + 9f * Math.sin(a).toFloat(),
+                    12f + 4f * Math.cos(b).toFloat() to 12f + 4f * Math.sin(b).toFloat(),
+                )
+            }
+        }
+        Glyph.FRAMES -> {
+            line(4f to 8f, 16f to 8f, 16f to 20f, 4f to 20f, 4f to 8f)
+            line(8f to 4f, 20f to 4f, 20f to 16f)
+        }
+        Glyph.TIMER -> {
+            drawCircle(color, 8f * u, p(12f, 13f), style = stroke)
+            line(12f to 9f, 12f to 13f, 14.5f to 15f)
+            line(9f to 2f, 15f to 2f)
+        }
+        Glyph.PRIORITY -> {
+            line(4f to 17f, 9f to 11f, 13f to 14f, 20f to 6f)
+            line(20f to 11f, 20f to 6f, 15f to 6f)
+        }
+        Glyph.METER -> {
+            drawCircle(color, 2.5f * u, p(12f, 12f), style = stroke)
+            line(4f to 8f, 4f to 4f, 8f to 4f)
+            line(16f to 4f, 20f to 4f, 20f to 8f)
+            line(20f to 16f, 20f to 20f, 16f to 20f)
+            line(8f to 20f, 4f to 20f, 4f to 16f)
+        }
+        Glyph.COVERED -> {
+            drawCircle(color, 8f * u, p(12f, 12f), style = stroke)
+            line(6.5f to 17.5f, 17.5f to 6.5f)
         }
         Glyph.BACK -> {
             line(20f to 12f, 5f to 12f)

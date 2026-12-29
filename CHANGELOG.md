@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.6.0
+
+- Cuatro modos en una tira bajo los objetivos: Automático, Manual, HDR (fotos con distinta luz) y Menos ruido (fotos iguales). Cada modo recuerda sus opciones.
+
+- Botón "Disparo" con las opciones del modo, cada una con su explicación, sin tapar la imagen. Lo que está activo aparece en etiquetas sobre el visor.
+
+- Prioridad "ISO mínimo": alarga el tiempo en lugar de subir el ISO, para cuando el móvil está apoyado.
+
+- Se quitan los botones ETTR y AE-L: los sustituyen "Medir luz: Sin quemar" y mantener pulsado el disparador.
+
+- Textos de toda la app reescritos sin siglas ni jerga. Las etiquetas guardadas en las fotos no cambian.
+
 ## 0.5.1
 
 - Correcciones de la revisión de seguridad y eficiencia. Dependencias actualizadas.

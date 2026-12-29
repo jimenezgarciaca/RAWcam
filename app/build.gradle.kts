@@ -17,8 +17,8 @@ android {
         // Solo Pixel 8 (salió con Android 14).
         minSdk = 34
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.5.1"
+        versionCode = 8
+        versionName = "0.6.0"
     }
 
     // La clave de publicación no está en el repositorio: el workflow la

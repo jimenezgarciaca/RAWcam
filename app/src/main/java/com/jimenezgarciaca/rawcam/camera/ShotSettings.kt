@@ -22,38 +22,31 @@ data class ShotSettings(
     val autoIsoMax: Int = 0,
     /** Velocidad más lenta antes de subir el ISO en automático. */
     val minShutterNs: Long = 16_666_666L,
-    /** Exposición bloqueada (AE-L): la medición deja de actualizarse. */
+    /** Automático con ISO mínimo y el tiempo que haga falta, en vez de velocidad rápida. */
+    val minIso: Boolean = false,
+    /** Exposición bloqueada mientras se mantiene el disparador: la medición no se actualiza. */
     val aeLocked: Boolean = false,
 ) {
     val exposureFullyAuto: Boolean get() = shutterAuto && isoAuto
     val exposureFullyManual: Boolean get() = !shutterAuto && !isoAuto
 }
 
-/** Cómo se mide la exposición automática sobre el RAW. */
-enum class MeteringMode(val label: String, val help: String) {
+/**
+ * Cómo se mide la luz sobre el RAW. [tag] es lo que se guarda en los metadatos
+ * de la foto: no cambia aunque cambie el nombre en la app.
+ */
+enum class MeteringMode(val label: String, val tag: String, val help: String) {
     /** Media de toda la imagen. */
-    AVERAGE(
-        "Media",
-        "Promedia toda la imagen. Va bien con luz pareja; con mucho cielo o un fondo claro, el sujeto sale oscuro.",
-    ),
+    AVERAGE("Toda", "Media", "media de la imagen. Con mucho cielo, el resto sale oscuro."),
 
     /** Media con más peso en el centro. */
-    CENTER(
-        "Centro",
-        "Promedia la imagen dando más peso al centro y poco a los bordes. Para retratos y sujetos centrados.",
-    ),
+    CENTER("Centro", "Centro", "da más peso a lo que está en el centro."),
 
     /** Zona pequeña alrededor del punto de enfoque (el centro si no se ha elegido). */
-    SPOT(
-        "Puntual",
-        "Mide solo una zona pequeña alrededor del punto de enfoque: tócalo en el visor para moverlo. Para contraluces o un sujeto con un fondo muy distinto.",
-    ),
+    SPOT("Punto", "Puntual", "solo mide donde enfocas. Toca la imagen para moverlo."),
 
-    /** Lleva las luces cerca de la saturación: un ETTR continuo. */
-    HIGHLIGHTS(
-        "Luces",
-        "Expone para que lo más brillante quede a 0,5 EV de quemarse: aprovecha al máximo el RAW. Con luces fuertes en la escena, el resto sale oscuro y se levanta en darktable.",
-    ),
+    /** Lleva las luces cerca de la saturación. */
+    HIGHLIGHTS("Sin quemar", "Luces", "toda la luz posible sin quemar lo más claro. El resto puede salir oscuro."),
 }
 
 /** Última exposición medida por el AE. */

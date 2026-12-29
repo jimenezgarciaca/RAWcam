@@ -304,7 +304,7 @@ class CameraController(private val context: Context) {
      * Exposición automática propia (y medición en vivo con exposición
      * parcialmente manual). Según el modo, lleva la media del verde del RAW a
      * [TARGET_MEAN] o el 0,1 % más brillante a [HIGHLIGHT_MARGIN_EV] de la
-     * saturación, corregido por la compensación. Con AE-L no cambia nada.
+     * saturación, corregido por la compensación. Con la exposición bloqueada no cambia nada.
      */
     private fun updateLiveMetering(stats: RawStats) {
         val s = settings
@@ -335,18 +335,6 @@ class CameraController(private val context: Context) {
         val damped = current * 2.0.pow(diffEv * 0.6)
         metering = Metering((damped / 100).toLong().coerceAtLeast(1L), 100)
         if (resolveExposure(s, forPreview = true) != before) startPreview()
-    }
-
-    /**
-     * EV que habría que sumar para exponer a la derecha: dejar el 0,1 % más
-     * brillante a [marginEv] de la saturación. Si ya hay zonas saturadas,
-     * propone bajar un paso. Nulo sin datos.
-     */
-    fun ettrDeltaEv(stats: RawStats?, marginEv: Double = 0.3): Double? {
-        val st = stats ?: return null
-        if (st.clippedFraction > 0.0005f) return -1.0
-        val headroom = st.headroomEv ?: return null
-        return headroom - marginEv
     }
 
     fun release() {
@@ -576,21 +564,15 @@ class CameraController(private val context: Context) {
             else -> s.autoIsoMax.toDouble().coerceAtMost(isoMax)
         }.coerceAtLeast(isoMin)
         if (s.exposureFullyAuto) {
-            // Programa: ISO mínimo hasta la velocidad mínima a pulso; después ISO
-            // hasta el analógico; después velocidad hasta 1/15 s; después ISO
-            // digital hasta el techo; por último, velocidades más lentas.
-            val handheld = s.minShutterNs.toDouble()
-            exposure = (product / isoMin).coerceAtMost(handheld)
-            iso = product / exposure
-            val firstCap = minOf(analog, isoCap)
-            if (iso > firstCap) {
-                exposure = (product / firstCap).coerceIn(handheld, maxOf(handheld, SLOWEST_AUTO_SHUTTER_NS.toDouble()))
-                iso = product / exposure
-            }
-            if (iso > isoCap) {
-                exposure = product / isoCap
-                iso = isoCap
-            }
+            val program = autoExposure(
+                product, isoMin, analog, isoCap,
+                handheldNs = s.minShutterNs.toDouble(),
+                slowestNs = SLOWEST_AUTO_SHUTTER_NS.toDouble(),
+                longestNs = expRange?.upper?.toDouble() ?: 1e9,
+                minIso = s.minIso,
+            )
+            exposure = program.first
+            iso = program.second
         } else {
             exposure = if (s.shutterAuto) product / s.iso else s.exposureNs.toDouble()
             iso = s.iso.toDouble()
@@ -619,6 +601,10 @@ class CameraController(private val context: Context) {
         val (exposure, iso) = resolveExposure(s)
         return log2(exposure.toDouble() * iso / target)
     }
+
+    /** Exposición e ISO del próximo disparo; nulo hasta que hay medición propia. */
+    fun plannedExposure(s: ShotSettings = settings): Pair<Long, Int>? =
+        if (s.exposureFullyAuto && !ownAeReady) null else resolveExposure(s)
 
     /** Duración prevista de la exposición del próximo disparo. */
     fun expectedExposureNs(): Long =
@@ -758,7 +744,7 @@ class CameraController(private val context: Context) {
                 val manual = settings.exposureFullyManual
                 val shotXmp = ShotXmp(
                     evCompensation = if (manual) null else settings.evSteps * evStep(l),
-                    metering = if (manual) null else settings.meteringMode.label,
+                    metering = if (manual) null else settings.meteringMode.tag,
                     focusMeters = diopters?.let { if (it <= 0f) Double.POSITIVE_INFINITY else 1.0 / it },
                 )
                 val xmp = buildXmp(meta.copy(tags = tags, shot = shotXmp))
