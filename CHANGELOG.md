@@ -1,5 +1,31 @@
 # Cambios
 
+## 0.7.1
+
+- La pantalla de la cámara ya no corta textos con la letra del sistema ampliada ni con la barra de tres botones: usa un tamaño de letra fijo y, en horizontal, cada valor va debajo de su nombre.
+
+## 0.7.0
+
+- Una sola rueda para todo: Brillo, Velocidad, ISO, Foco, Fotos y Espera están siempre a la vista y la rueda cambia el elegido. Sin modos ni opciones de disparo aparte: el HDR y las fotos iguales se eligen en Fotos.
+
+- Velocidad, ISO y Foco dicen si los pone la app o están fijos, y una frase resume qué va a pasar al disparar.
+
+- Histograma sobre la imagen, arriba a la derecha; un toque lo quita o lo pone.
+
+- La cámara frontal está junto a los objetivos. Dónde se mide la luz, la diferencia del HDR y la foto con el objetivo tapado están en Ajustes.
+
+## 0.6.0
+
+- Cuatro modos en una tira bajo los objetivos: Automático, Manual, HDR (fotos con distinta luz) y Menos ruido (fotos iguales). Cada modo recuerda sus opciones.
+
+- Botón "Disparo" con las opciones del modo, cada una con su explicación, sin tapar la imagen. Lo que está activo aparece en etiquetas sobre el visor.
+
+- Prioridad "ISO mínimo": alarga el tiempo en lugar de subir el ISO, para cuando el móvil está apoyado.
+
+- Se quitan los botones ETTR y AE-L: los sustituyen "Medir luz: Sin quemar" y mantener pulsado el disparador.
+
+- Textos de toda la app reescritos sin siglas ni jerga. Las etiquetas guardadas en las fotos no cambian.
+
 ## 0.5.1
 
 - Correcciones de la revisión de seguridad y eficiencia. Dependencias actualizadas.

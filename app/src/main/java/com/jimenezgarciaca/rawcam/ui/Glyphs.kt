@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
  * Iconos de trazo dibujados a mano, sobre una rejilla de 24 como los de
  * Material Symbols, para no añadir la librería de iconos.
  */
-enum class Glyph { FLIP, TUNE, BACK, DELETE, INFO, CHECK, ZOOM }
+enum class Glyph { SETTINGS, HISTOGRAM, BACK, DELETE, INFO, CHECK, ZOOM }
 
 /** Color dinámico de Material You para lo seleccionado; los avisos van en colores fijos. */
 val Accent: Color
@@ -60,20 +60,17 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
         drawPath(path, color, style = stroke)
     }
     when (glyph) {
-        Glyph.FLIP -> {
-            // Dos flechas en círculo: cambiar de cámara.
-            arc(12f, 12f, 7.5f, 200f, 130f)
-            line(5f to 5.5f, 5f to 9.5f, 9f to 9.5f)
-            arc(12f, 12f, 7.5f, 20f, 130f)
-            line(19f to 18.5f, 19f to 14.5f, 15f to 14.5f)
+        Glyph.SETTINGS -> {
+            drawCircle(color, 3.2f * u, p(12f, 12f), style = stroke)
+            for (k in 0 until 8) {
+                val a = Math.toRadians(k * 45.0)
+                val dx = Math.cos(a).toFloat()
+                val dy = Math.sin(a).toFloat()
+                line(12f + dx * 6.2f to 12f + dy * 6.2f, 12f + dx * 9f to 12f + dy * 9f)
+            }
         }
-        Glyph.TUNE -> {
-            line(4f to 7f, 13f to 7f)
-            line(19f to 7f, 20f to 7f)
-            drawCircle(color, 2.2f * u, p(16f, 7f), style = stroke)
-            line(4f to 17f, 7f to 17f)
-            line(13f to 17f, 20f to 17f)
-            drawCircle(color, 2.2f * u, p(10f, 17f), style = stroke)
+        Glyph.HISTOGRAM -> {
+            line(3f to 20f, 3f to 15f, 7f to 12f, 11f to 14f, 15f to 6f, 18f to 11f, 21f to 14f, 21f to 20f, 3f to 20f)
         }
         Glyph.BACK -> {
             line(20f to 12f, 5f to 12f)

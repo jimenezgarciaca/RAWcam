@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.jimenezgarciaca.rawcam.camera.MeteringMode
 import com.jimenezgarciaca.rawcam.camera.RawAnalyzer
 import com.jimenezgarciaca.rawcam.ui.Accent
 import com.jimenezgarciaca.rawcam.ui.AccentContainer
@@ -311,8 +312,8 @@ private fun EntryPage(
     val result = model.photos[file.id]
     val photo = result?.getOrNull()
     val title = when (entry.kind) {
-        EntryKind.BRACKET -> "Horquillado · ${entry.photos.size} tomas"
-        EntryKind.STACK -> "Ráfaga · ${entry.photos.size} tomas"
+        EntryKind.BRACKET -> "HDR · ${entry.photos.size} fotos"
+        EntryKind.STACK -> "Fotos iguales · ${entry.photos.size} fotos"
         EntryKind.OTHER -> entry.folder ?: ""
         EntryKind.SINGLE -> photo?.let { ReviewFormat.date(it.details) } ?: ""
     }
@@ -487,7 +488,7 @@ private fun PhotoView(photo: LoadedPhoto?, error: String?, showBasic: Boolean, o
             photo == null && error != null ->
                 Text("No se pudo leer el DNG: $error", color = DangerText, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center).padding(24.dp))
             photo == null ->
-                Text("Revelando…", color = Dim, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
+                Text("Preparando…", color = Dim, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
             zoomCenter != null -> {
                 val c = crop
                 if (c != null) {
@@ -501,7 +502,7 @@ private fun PhotoView(photo: LoadedPhoto?, error: String?, showBasic: Boolean, o
                         },
                     )
                 } else {
-                    Text("Revelando al 100 %…", color = Dim, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
+                    Text("Preparando el 100 %…", color = Dim, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center))
                 }
                 Text(
                     "100 %",
@@ -530,7 +531,7 @@ private fun PhotoView(photo: LoadedPhoto?, error: String?, showBasic: Boolean, o
                 }
                 if (showBasic) {
                     Text(
-                        ReviewFormat.basicLine(photo.details).ifEmpty { "Sin datos de la toma" },
+                        ReviewFormat.basicLine(photo.details).ifEmpty { "Sin datos de la foto" },
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -563,7 +564,7 @@ private fun SeriesStrip(entry: PhotoEntry, selected: Int, onSelect: (Int) -> Uni
             Column(
                 Modifier
                     .clickable(role = Role.Button) { onSelect(i) }
-                    .semantics { contentDescription = "Toma $label" },
+                    .semantics { contentDescription = "Foto $label" },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
@@ -610,10 +611,10 @@ private fun FullInfo(photo: LoadedPhoto) {
             "ISO" to d.iso?.toString(),
             (if (d.bracketOffset != null) "Desplazamiento" else "Compensación") to ReviewFormat.ev(d),
             "Objetivo" to ReviewFormat.lens(d),
-            "Medición" to d.metering?.lowercase(),
+            "Luz medida" to d.metering?.let { tag -> MeteringMode.entries.firstOrNull { it.tag == tag }?.label ?: tag },
             "Foco" to ReviewFormat.focus(d),
-            "Negros" to ReviewFormat.percent(stats.shadowFraction),
-            (if (stats.headroomEv != null) "Margen" else "Quemado") to
+            "En negro" to ReviewFormat.percent(stats.shadowFraction),
+            (if (stats.headroomEv != null) "Hasta quemar" else "Quemado") to
                 (ReviewFormat.headroom(stats) ?: ReviewFormat.percent(stats.clippedFraction)),
             "Fecha" to ReviewFormat.date(d),
             "GPS" to if (d.hasGps) "sí" else "no",
@@ -695,23 +696,23 @@ private fun DeleteSheet(entry: PhotoEntry, shown: PhotoFile, onCancel: () -> Uni
             when {
                 series -> {
                     Text("¿Qué quieres borrar?", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    val darkNote = if (entry.dark != null) " y su dark frame" else ""
-                    Text("${entry.photos.size} tomas$darkNote ($totalMb).", color = Dim, fontSize = 13.sp)
+                    val darkNote = if (entry.dark != null) " y la del objetivo tapado" else ""
+                    Text("${entry.photos.size} fotos$darkNote ($totalMb).", color = Dim, fontSize = 13.sp)
                     Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton("Esta toma", Modifier.weight(1f).fillMaxHeight()) { onConfirm(listOf(shown)) }
-                        ActionButton("Toda la serie", Modifier.weight(1f).fillMaxHeight(), danger = true) { onConfirm(all) }
+                        ActionButton("Esta foto", Modifier.weight(1f).fillMaxHeight()) { onConfirm(listOf(shown)) }
+                        ActionButton("Todas", Modifier.weight(1f).fillMaxHeight(), danger = true) { onConfirm(all) }
                     }
                 }
                 entry.dark != null && shown != entry.dark -> {
                     Text("¿Borrar esta foto?", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Tiene un dark frame ($totalMb en total).", color = Dim, fontSize = 13.sp)
+                    Text("Tiene otra con el objetivo tapado ($totalMb en total).", color = Dim, fontSize = 13.sp)
                     Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton("Solo la foto", Modifier.weight(1f).fillMaxHeight()) { onConfirm(listOf(shown)) }
-                        ActionButton("Foto y dark frame", Modifier.weight(1f).fillMaxHeight(), danger = true) { onConfirm(all) }
+                        ActionButton("Solo esta", Modifier.weight(1f).fillMaxHeight()) { onConfirm(listOf(shown)) }
+                        ActionButton("Las dos", Modifier.weight(1f).fillMaxHeight(), danger = true) { onConfirm(all) }
                     }
                 }
                 else -> {
-                    val what = if (shown.name.endsWith("_dark.dng")) "este dark frame" else "esta foto"
+                    val what = if (shown.name.endsWith("_dark.dng")) "la foto con el objetivo tapado" else "esta foto"
                     Text("¿Borrar $what?", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("${shown.name} (${ReviewFormat.megabytes(shown.size)}).", color = Dim, fontSize = 13.sp, maxLines = 1)
                     ActionButton("Borrar", Modifier.fillMaxWidth().height(44.dp), danger = true) { onConfirm(listOf(shown)) }

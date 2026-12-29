@@ -16,7 +16,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.Location
 import android.location.LocationListener
@@ -41,12 +40,11 @@ import com.jimenezgarciaca.rawcam.camera.Series
 import com.jimenezgarciaca.rawcam.camera.SeriesKind
 import com.jimenezgarciaca.rawcam.camera.Shot
 import com.jimenezgarciaca.rawcam.camera.CameraController
+import com.jimenezgarciaca.rawcam.camera.Frames
 import com.jimenezgarciaca.rawcam.camera.PhotoMeta
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
+import com.jimenezgarciaca.rawcam.camera.TIMER_STILL
 import com.jimenezgarciaca.rawcam.camera.discoverLenses
-import com.jimenezgarciaca.rawcam.camera.evLabel
-import com.jimenezgarciaca.rawcam.camera.shutterLabel
-import com.jimenezgarciaca.rawcam.camera.shutterValues
 import com.jimenezgarciaca.rawcam.ui.CameraActions
 import com.jimenezgarciaca.rawcam.ui.CameraScreen
 import com.jimenezgarciaca.rawcam.ui.CameraUiState
@@ -132,21 +130,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onTapFocus = { u: Float, v: Float -> moveFocus(u, v, lock = false) },
             onLockFocus = { u: Float, v: Float -> moveFocus(u, v, lock = true) },
             onResetFocus = ::resetFocus,
-            onTimer = { t: Int -> state.timerSeconds = t; prefs.save(state) },
+            onFrames = { f: Frames -> state.frames = f; prefs.save(state) },
+            onTimer = { t: Int -> state.timer = t; prefs.save(state) },
+            onHdrStep = { thirds: Int -> state.hdrStepThirds = thirds; prefs.save(state) },
+            onDarkFrame = { v: Boolean -> state.darkFrame = v; prefs.save(state) },
+            onHistogram = { v: Boolean -> state.showHistogram = v; prefs.save(state) },
             onGrid = { v: Boolean -> state.showGrid = v; prefs.save(state) },
             onLevel = { v: Boolean -> state.showLevel = v; prefs.save(state) },
             onDiagnostics = { startActivity(Intent(this, DiagnosticsActivity::class.java)) },
-            onEttr = ::applyEttr,
             onPeaking = { m: PeakingMode -> state.peakingMode = m; updatePeaking(); prefs.save(state) },
             onClipping = { v: Boolean -> state.showClipping = v; prefs.save(state) },
             onSilent = { v: Boolean -> state.silent = v; prefs.save(state) },
-            onAeLock = ::toggleAeLock,
-            onBracket = { n: Int, thirds: Int ->
-                state.bracketCount = n
-                state.bracketStepThirds = thirds
-                if (n >= 3) state.stackCount = 0
-                prefs.save(state)
-            },
             onAuthor = { a: String -> state.author = a; prefs.save(state) },
             onSaveLocation = ::setSaveLocation,
             onOpenLast = ::openReview,
@@ -155,13 +149,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             onShutterHold = ::shutterHold,
             onShutterRelease = ::shutterRelease,
             onCropFrame = { f: String -> state.cropFrame = f; prefs.save(state) },
-            onStack = { n: Int ->
-                // Horquillado y ráfaga se excluyen: una serie cada vez.
-                state.stackCount = n
-                if (n > 0) state.bracketCount = 0
-                prefs.save(state)
-            },
-            onDarkFrame = { v: Boolean -> state.darkFrame = v; prefs.save(state) },
             onSkipDark = { state.darkPending = null },
             onNightMode = ::setNightMode,
             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
@@ -325,7 +312,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun updatePlanned() {
-        state.planned = if (state.settings.exposureFullyAuto) null else controller.resolveExposure(state.settings)
+        state.planned = controller.plannedExposure(state.settings)
         state.plannedDeviationEv = controller.exposureDeviationEv(state.settings)
     }
 
@@ -506,21 +493,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    /** AE-L: congela la exposición medida. Sin efecto con todo manual. */
-    private fun toggleAeLock() {
-        val s = state.settings
-        if (s.exposureFullyManual && !s.aeLocked) {
-            state.message = "AE-L: la exposición ya es manual"
-            return
-        }
-        changeSettings(s.copy(aeLocked = !s.aeLocked))
-    }
-
     private fun changeLens(id: String) {
         if (id == state.lensId) return
-        // Con otro objetivo la medición empieza de nuevo: se suelta el AE-L.
+        // Con otro objetivo la medición empieza de nuevo: se suelta el bloqueo.
         if (state.settings.aeLocked) changeSettings(state.settings.copy(aeLocked = false))
-        // Un dark frame solo vale para el mismo sensor.
+        // La foto con el objetivo tapado solo vale para el mismo sensor.
         state.darkPending = null
         state.lensId = id
         state.readout = null
@@ -549,39 +526,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         preview.setPeaking(on)
     }
 
-    /**
-     * Expone a la derecha según el último análisis del RAW: con algún
-     * parámetro automático, mueve la compensación; con todo manual, la
-     * velocidad.
-     */
-    private fun applyEttr() {
-        val lens = state.lens ?: return
-        val delta = controller.ettrDeltaEv(state.stats)
-        if (delta == null) {
-            state.message = "Sin datos del RAW todavía"
-            return
-        }
-        val s = state.settings
-        if (s.exposureFullyManual) {
-            val target = s.exposureNs * Math.pow(2.0, delta)
-            val values = shutterValues(lens.exposureRange)
-            val best = values.minByOrNull { kotlin.math.abs(Math.log(it / target)) } ?: return
-            changeSettings(s.copy(exposureNs = best))
-            state.message = "ETTR: velocidad " + shutterLabel(best)
-        } else {
-            val range = lens.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: return
-            val stepEv = lens.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toDouble() ?: (1.0 / 6)
-            val unit = if (stepEv < 0.3) 2 else 1
-            val steps = Math.round(delta / stepEv / unit).toInt() * unit
-            val newSteps = (s.evSteps + steps).coerceIn(range.lower, range.upper)
-            changeSettings(s.copy(evSteps = newSteps))
-            state.message = "ETTR: compensación " + evLabel(newSteps, stepEv) + " EV"
-        }
-    }
-
     /** [u] y [v] llegan en coordenadas de la pantalla tal como se ve; la cámara trabaja en las naturales. */
     private fun moveFocus(u: Float, v: Float, lock: Boolean) {
-        state.panel = null
         if (!state.settings.focusAuto) {
             // Con enfoque manual, tocar amplía ese punto; con la lupa puesta, desplaza la zona ampliada.
             val z = state.magnify
@@ -625,27 +571,28 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     shootDark(dark)
                     return@launch
                 }
-                if (state.timerSeconds == TIMER_STILL) {
+                if (state.timer == TIMER_STILL) {
                     state.busyMessage = "Esperando a que el móvil esté quieto…"
                     if (!waitUntilStill()) state.message = "El móvil no se ha quedado quieto: disparo igualmente"
                 } else {
-                    for (i in state.timerSeconds downTo 1) {
+                    for (i in state.timer downTo 1) {
                         state.countdown = i
                         delay(1000)
                     }
                 }
                 state.countdown = 0
-                val series = when {
-                    state.bracketCount >= 3 ->
-                        Series(SeriesKind.BRACKET, count = state.bracketCount, stepEv = state.bracketStepThirds / 3.0)
-                    state.stackCount >= 2 -> Series(SeriesKind.STACK, count = state.stackCount)
+                val frames = state.frames
+                val series = when (frames.kind) {
+                    SeriesKind.BRACKET -> Series(SeriesKind.BRACKET, count = frames.count, stepEv = state.hdrStepThirds / 3.0)
+                    SeriesKind.STACK -> Series(SeriesKind.STACK, count = frames.count)
                     else -> Series(SeriesKind.SINGLE)
                 }
-                state.busyMessage = when (series.kind) {
-                    SeriesKind.BRACKET -> "Horquillado de ${series.count}…"
-                    SeriesKind.STACK -> "Ráfaga de ${series.count}…"
-                    else -> "Guardando…"
+                val seriesName = when (frames.kind) {
+                    SeriesKind.BRACKET -> "HDR"
+                    SeriesKind.STACK -> "Fotos iguales"
+                    else -> null
                 }
+                state.busyMessage = seriesName?.let { "$it: ${series.count} fotos…" } ?: "Guardando…"
                 val lens = state.lens
                 val tags = buildList {
                     add("RAWcam")
@@ -667,7 +614,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 flashViewfinder()
                                 preview.snapshot { bmp -> state.lastThumb = bmp.asImageBitmap() }
                             }
-                            startExposureCountdown(i, total, exposureNs)
+                            startExposureCountdown(i, total, exposureNs, seriesName)
                         }
                     },
                     onSaved = { done, total ->
@@ -680,11 +627,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 val gpsNote = if (state.saveLocation && location == null) " (sin GPS)" else ""
                 state.message = if (outcome.folder != null) {
-                    "Serie guardada en ${outcome.folder}$gpsNote"
+                    "Fotos guardadas en ${outcome.folder}$gpsNote"
                 } else {
                     "Guardado: ${outcome.files.firstOrNull()}$gpsNote"
                 }
-                // Dark frame: se pide tapar el objetivo y se hace con el siguiente disparo.
+                // Foto tapada: se pide tapar el objetivo y se hace con el siguiente disparo.
                 val base = outcome.base
                 if (state.darkFrame && base?.exposureNs != null && base.iso != null) {
                     state.darkPending = DarkPending(base.exposureNs, base.iso, outcome.folder, outcome.baseName, state.lensId)
@@ -702,14 +649,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    /** Dark frame: misma exposición e ISO que la foto, con el objetivo tapado. */
+    /** Foto con el objetivo tapado (dark frame), con la misma exposición e ISO. */
     private suspend fun shootDark(dark: DarkPending) {
         if (dark.lensId != state.lensId) {
             state.darkPending = null
-            state.message = "Dark frame cancelado: ha cambiado el objetivo"
+            state.message = "Foto con el objetivo tapado cancelada: has cambiado de objetivo"
             return
         }
-        state.busyMessage = "Dark frame…"
+        state.busyMessage = "Foto con el objetivo tapado…"
         val outcome = controller.capture(
             deviceDegrees,
             Series(
@@ -726,7 +673,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             },
         )
         state.darkPending = null
-        state.message = "Dark frame guardado: ${outcome.files.firstOrNull()}"
+        state.message = "Foto con el objetivo tapado guardada: ${outcome.files.firstOrNull()}"
     }
 
     /** Revisión tras disparar: revela el DNG en segundo plano y la quita pasado el tiempo elegido. */
@@ -752,11 +699,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         state.quickReview = null
     }
 
-    /** Repetir: borra la toma (o la serie) que se está revisando y vuelve al visor. */
+    /** Borrar y repetir: borra la toma (o la serie) que se está revisando y vuelve al visor. */
     private fun repeatShot() {
         val review = state.quickReview ?: return
         dismissReview()
-        // El dark frame pendiente era para esta toma.
+        // La foto tapada pendiente era para esta.
         state.darkPending = null
         scope.launch {
             val request = withContext(Dispatchers.IO) {
@@ -766,7 +713,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 if (sender != null) {
                     deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
                 } else {
-                    state.message = if (review.isSeries) "Serie borrada" else "Toma borrada"
+                    state.message = if (review.isSeries) "Fotos borradas" else "Foto borrada"
                     refreshLastPhoto()
                 }
             }.onFailure { e -> state.message = "No se pudo borrar: ${e.message}" }
@@ -783,9 +730,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var countdownJob: Job? = null
 
     /** Cuenta atrás de la toma en curso si dura 1 s o más; en series, con el número de toma. */
-    private fun startExposureCountdown(index: Int, total: Int, exposureNs: Long) {
+    private fun startExposureCountdown(index: Int, total: Int, exposureNs: Long, name: String? = null) {
         countdownJob?.cancel()
-        val prefix = if (total > 1) "Toma ${index + 1} de $total" else "Exponiendo"
+        val prefix = if (total > 1) "$name: foto ${index + 1} de $total" else "Exponiendo"
         if (exposureNs < 1_000_000_000L) {
             if (total > 1) state.busyMessage = "$prefix…"
             return
@@ -884,9 +831,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
 }
-
-/** Temporizador especial: disparar cuando el móvil esté quieto. */
-const val TIMER_STILL = -1
 
 /** Giro por debajo del cual se considera quieto (rad/s) y durante cuánto tiempo. */
 private const val STILL_RAD_PER_S = 0.03f

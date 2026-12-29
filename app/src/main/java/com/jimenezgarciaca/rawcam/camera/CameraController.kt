@@ -304,7 +304,7 @@ class CameraController(private val context: Context) {
      * Exposición automática propia (y medición en vivo con exposición
      * parcialmente manual). Según el modo, lleva la media del verde del RAW a
      * [TARGET_MEAN] o el 0,1 % más brillante a [HIGHLIGHT_MARGIN_EV] de la
-     * saturación, corregido por la compensación. Con AE-L no cambia nada.
+     * saturación, corregido por la compensación. Con la exposición bloqueada no cambia nada.
      */
     private fun updateLiveMetering(stats: RawStats) {
         val s = settings
@@ -335,18 +335,6 @@ class CameraController(private val context: Context) {
         val damped = current * 2.0.pow(diffEv * 0.6)
         metering = Metering((damped / 100).toLong().coerceAtLeast(1L), 100)
         if (resolveExposure(s, forPreview = true) != before) startPreview()
-    }
-
-    /**
-     * EV que habría que sumar para exponer a la derecha: dejar el 0,1 % más
-     * brillante a [marginEv] de la saturación. Si ya hay zonas saturadas,
-     * propone bajar un paso. Nulo sin datos.
-     */
-    fun ettrDeltaEv(stats: RawStats?, marginEv: Double = 0.3): Double? {
-        val st = stats ?: return null
-        if (st.clippedFraction > 0.0005f) return -1.0
-        val headroom = st.headroomEv ?: return null
-        return headroom - marginEv
     }
 
     fun release() {
@@ -620,6 +608,10 @@ class CameraController(private val context: Context) {
         return log2(exposure.toDouble() * iso / target)
     }
 
+    /** Exposición e ISO del próximo disparo; nulo hasta que hay medición propia. */
+    fun plannedExposure(s: ShotSettings = settings): Pair<Long, Int>? =
+        if (s.exposureFullyAuto && !ownAeReady) null else resolveExposure(s)
+
     /** Duración prevista de la exposición del próximo disparo. */
     fun expectedExposureNs(): Long =
         if (settings.exposureFullyAuto && !ownAeReady) metering.exposureNs else resolveExposure().first
@@ -758,7 +750,7 @@ class CameraController(private val context: Context) {
                 val manual = settings.exposureFullyManual
                 val shotXmp = ShotXmp(
                     evCompensation = if (manual) null else settings.evSteps * evStep(l),
-                    metering = if (manual) null else settings.meteringMode.label,
+                    metering = if (manual) null else settings.meteringMode.tag,
                     focusMeters = diopters?.let { if (it <= 0f) Double.POSITIVE_INFINITY else 1.0 / it },
                 )
                 val xmp = buildXmp(meta.copy(tags = tags, shot = shotXmp))

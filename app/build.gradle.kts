@@ -17,8 +17,8 @@ android {
         // Solo Pixel 8 (salió con Android 14).
         minSdk = 34
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.5.1"
+        versionCode = 10
+        versionName = "0.7.1"
     }
 
     // La clave de publicación no está en el repositorio: el workflow la
@@ -55,6 +55,10 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -65,4 +69,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
+    // Solo para dibujar la pantalla en las pruebas; no van en el APK publicado.
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

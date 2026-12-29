@@ -4,13 +4,18 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.jimenezgarciaca.rawcam.camera.Frames
 import com.jimenezgarciaca.rawcam.camera.Lens
 import com.jimenezgarciaca.rawcam.camera.MeteringMode
 import com.jimenezgarciaca.rawcam.camera.RawStats
 import com.jimenezgarciaca.rawcam.camera.Readout
 import com.jimenezgarciaca.rawcam.camera.ShotSettings
+import com.jimenezgarciaca.rawcam.camera.TIMER_VALUES
 
-enum class Panel { EV, SHUTTER, ISO, FOCUS }
+/** Lo que se puede cambiar con la rueda, en el orden en que aparece. */
+enum class Panel(val label: String) {
+    EV("Brillo"), SHUTTER("Velocidad"), ISO("ISO"), FOCUS("Foco"), FRAMES("Fotos"), TIMER("Espera")
+}
 
 enum class PeakingMode(val label: String) { OFF("No"), MANUAL("Foco manual"), ALWAYS("Siempre") }
 
@@ -20,8 +25,21 @@ class CameraUiState {
 
     /** Último objetivo trasero elegido, para volver desde la frontal. */
     var lastBackLensId by mutableStateOf<String?>(null)
+
     var settings by mutableStateOf(ShotSettings())
-    var timerSeconds by mutableStateOf(0)
+
+    /** Fotos por disparo y espera antes de disparar. */
+    var frames by mutableStateOf(Frames.ONE)
+    var timer by mutableStateOf(0)
+
+    /** Diferencia de luz entre las fotos del HDR, en tercios de EV (2, 3 o 6). */
+    var hdrStepThirds by mutableStateOf(6)
+
+    /** Pedir después una foto con el objetivo tapado. */
+    var darkFrame by mutableStateOf(false)
+
+    /** Histograma sobre la imagen; quitado, queda un icono para volver a ponerlo. */
+    var showHistogram by mutableStateOf(true)
     var showGrid by mutableStateOf(true)
     var showLevel by mutableStateOf(true)
     var showSettings by mutableStateOf(false)
@@ -30,7 +48,9 @@ class CameraUiState {
 
     /** Falso con el móvil casi plano: el nivel no se dibuja. */
     var levelUsable by mutableStateOf(true)
-    var panel by mutableStateOf<Panel?>(null)
+
+    /** El valor que cambia la rueda. */
+    var panel by mutableStateOf(Panel.SHUTTER)
     var countdown by mutableStateOf(0)
     var busyMessage by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>(null)
@@ -59,12 +79,6 @@ class CameraUiState {
     /** Sin sonido de obturador. */
     var silent by mutableStateOf(false)
 
-    /** Horquillado: 0 (desactivado), 3, 5 o 7 tomas. */
-    var bracketCount by mutableStateOf(0)
-
-    /** Paso del horquillado en tercios de EV (2, 3 o 6). */
-    var bracketStepThirds by mutableStateOf(3)
-
     /** Autor para los metadatos (XMP); vacío si no se quiere. */
     var author by mutableStateOf("")
 
@@ -81,13 +95,7 @@ class CameraUiState {
     /** Marco de recorte sobre el visor: "" (ninguno), "3:2", "1:1" o "16:9". */
     var cropFrame by mutableStateOf("")
 
-    /** Ráfaga de tomas iguales para apilar: 0 (desactivada), 4 u 8. */
-    var stackCount by mutableStateOf(0)
-
-    /** Pedir un dark frame tras cada disparo. */
-    var darkFrame by mutableStateOf(false)
-
-    /** Dark frame pendiente: se hará con el próximo disparo, con el objetivo tapado. */
+    /** Foto con el objetivo tapado pendiente: se hará con el próximo disparo, con el objetivo tapado. */
     var darkPending by mutableStateOf<DarkPending?>(null)
 
     /** Modo nocturno: interfaz y visor en rojo atenuado. */
@@ -99,7 +107,6 @@ class CameraUiState {
     /** Disparador mantenido: enfoque y exposición bloqueados hasta soltar. */
     var halfPressed by mutableStateOf(false)
 
-    /** Miniatura y dirección de la última foto (en una serie, la toma base). */
     /** Revisión tras disparar: 0 no, segundos, o [REVIEW_UNTIL_TAP]. */
     var reviewSeconds by mutableStateOf(REVIEW_DEFAULT)
 
@@ -109,7 +116,7 @@ class CameraUiState {
     var lastThumb by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     var lastUri by mutableStateOf<android.net.Uri?>(null)
 
-    /** Exposición e ISO del próximo disparo cuando la exposición no es totalmente automática. */
+    /** Exposición e ISO del próximo disparo; nulo hasta que hay medición propia. */
     var planned by mutableStateOf<Pair<Long, Int>?>(null)
 
     /** Desviación en EV cuando el parámetro automático llega a su límite. */
@@ -125,74 +132,89 @@ class Prefs(context: Context) {
     fun load(state: CameraUiState) {
         state.lensId = sp.getString("lens", null)
         state.lastBackLensId = sp.getString("lastBackLens", null)
-        state.timerSeconds = sp.getInt("timer", 0)
         state.showGrid = sp.getBoolean("grid", true)
         state.showLevel = sp.getBoolean("level", true)
         state.showClipping = sp.getBoolean("clipping", true)
         state.silent = sp.getBoolean("silent", false)
-        state.bracketCount = sp.getInt("bracketCount", 0)
-        state.bracketStepThirds = sp.getInt("bracketStepThirds", 3)
         state.author = sp.getString("author", "") ?: ""
         state.saveLocation = sp.getBoolean("saveLocation", false)
         state.cropFrame = sp.getString("cropFrame", "") ?: ""
-        // La ráfaga de 16 se retiró: 8 tomas bastan para apilar.
-        state.stackCount = sp.getInt("stackCount", 0).coerceAtMost(8)
-        state.darkFrame = sp.getBoolean("darkFrame", false)
         state.nightMode = sp.getBoolean("nightMode", false)
         state.reviewSeconds = sp.getInt("reviewSeconds", REVIEW_DEFAULT).let { if (it in REVIEW_OPTIONS) it else REVIEW_DEFAULT }
         state.peakingMode = runCatching { PeakingMode.valueOf(sp.getString("peaking", null) ?: "MANUAL") }
             .getOrDefault(PeakingMode.MANUAL)
+        state.showHistogram = sp.getBoolean("histogram", true)
+        // La 0.6 guardaba los ajustes por modo: se recuperan los del que estaba puesto.
+        val mode = sp.getString("mode", null)
+        val k = if (mode != null) "$mode." else ""
+        state.settings = loadSettings(k)
+        state.frames = when (mode) {
+            null -> sp.getString("frames", null)?.toEnum(Frames.ONE)
+                ?: Frames.fromCounts(sp.getInt("bracketCount", 0), sp.getInt("stackCount", 0))
+            "HDR" -> Frames.fromCounts(sp.getInt("HDR.frames", 3), 0)
+            "DENOISE" -> Frames.fromCounts(0, sp.getInt("DENOISE.frames", 8))
+            else -> Frames.ONE
+        }
+        state.timer = sp.getInt("${k}timer", 0).let { if (it in TIMER_VALUES) it else 0 }
+        state.hdrStepThirds = sp.getInt(if (mode != null) "HDR.stepThirds" else "bracketStepThirds", 6)
+        state.darkFrame = sp.getBoolean(if (mode != null) "${k}dark" else "darkFrame", false)
+    }
+
+    /** Ajustes de exposición; [k] es el prefijo del modo con el que los guardaba la 0.6. */
+    private fun loadSettings(k: String): ShotSettings {
         val d = ShotSettings()
-        state.settings = ShotSettings(
-            shutterAuto = sp.getBoolean("shutterAuto", d.shutterAuto),
-            exposureNs = sp.getLong("exposureNs", d.exposureNs),
-            isoAuto = sp.getBoolean("isoAuto", d.isoAuto),
-            iso = sp.getInt("iso", d.iso),
-            evSteps = sp.getInt("evSteps", d.evSteps),
-            focusAuto = sp.getBoolean("focusAuto", d.focusAuto),
-            focusDiopters = sp.getFloat("focusDiopters", d.focusDiopters),
-            meteringMode = runCatching { MeteringMode.valueOf(sp.getString("metering", null) ?: "AVERAGE") }
-                .getOrDefault(MeteringMode.AVERAGE),
+        return ShotSettings(
+            shutterAuto = sp.getBoolean("${k}shutterAuto", d.shutterAuto),
+            exposureNs = sp.getLong("${k}exposureNs", d.exposureNs),
+            isoAuto = sp.getBoolean("${k}isoAuto", d.isoAuto),
+            iso = sp.getInt("${k}iso", d.iso),
+            evSteps = sp.getInt("${k}evSteps", d.evSteps),
+            focusAuto = sp.getBoolean("${k}focusAuto", d.focusAuto),
+            focusDiopters = sp.getFloat("${k}focusDiopters", d.focusDiopters),
+            meteringMode = sp.getString("${k}metering", null).toEnum(MeteringMode.AVERAGE),
             autoIsoMax = sp.getInt("autoIsoMax", d.autoIsoMax),
             minShutterNs = sp.getLong("minShutterNs", d.minShutterNs),
         )
     }
 
     fun save(state: CameraUiState) {
-        val s = state.settings
         sp.edit()
             .putString("lens", state.lensId)
             .putString("lastBackLens", state.lastBackLensId)
-            .putInt("timer", state.timerSeconds)
             .putBoolean("grid", state.showGrid)
             .putBoolean("level", state.showLevel)
             .putBoolean("clipping", state.showClipping)
             .putBoolean("silent", state.silent)
-            .putInt("bracketCount", state.bracketCount)
-            .putInt("bracketStepThirds", state.bracketStepThirds)
             .putString("author", state.author)
             .putBoolean("saveLocation", state.saveLocation)
             .putString("cropFrame", state.cropFrame)
-            .putInt("stackCount", state.stackCount)
-            .putBoolean("darkFrame", state.darkFrame)
             .putBoolean("nightMode", state.nightMode)
             .putInt("reviewSeconds", state.reviewSeconds)
-            .putString("metering", s.meteringMode.name)
-            .putInt("autoIsoMax", s.autoIsoMax)
-            .putLong("minShutterNs", s.minShutterNs)
+            .putInt("autoIsoMax", state.settings.autoIsoMax)
+            .putLong("minShutterNs", state.settings.minShutterNs)
             .putString("peaking", state.peakingMode.name)
-            .putBoolean("shutterAuto", s.shutterAuto)
-            .putLong("exposureNs", s.exposureNs)
-            .putBoolean("isoAuto", s.isoAuto)
-            .putInt("iso", s.iso)
-            .putInt("evSteps", s.evSteps)
-            .putBoolean("focusAuto", s.focusAuto)
-            .putFloat("focusDiopters", s.focusDiopters)
+            .putBoolean("histogram", state.showHistogram)
+            .putString("frames", state.frames.name)
+            .putInt("timer", state.timer)
+            .putInt("bracketStepThirds", state.hdrStepThirds)
+            .putBoolean("darkFrame", state.darkFrame)
+            .putString("metering", state.settings.meteringMode.name)
+            .putBoolean("shutterAuto", state.settings.shutterAuto)
+            .putLong("exposureNs", state.settings.exposureNs)
+            .putBoolean("isoAuto", state.settings.isoAuto)
+            .putInt("iso", state.settings.iso)
+            .putInt("evSteps", state.settings.evSteps)
+            .putBoolean("focusAuto", state.settings.focusAuto)
+            .putFloat("focusDiopters", state.settings.focusDiopters)
+            .remove("mode")
             .apply()
     }
 }
 
-/** Dark frame por hacer: exposición e ISO de la foto, dónde guardarlo y con qué objetivo. */
+private inline fun <reified T : Enum<T>> String?.toEnum(default: T): T =
+    enumValues<T>().firstOrNull { it.name == this } ?: default
+
+/** Foto con el objetivo tapado por hacer: exposición e ISO de la foto, dónde guardarlo y con qué objetivo. */
 data class DarkPending(
     val exposureNs: Long,
     val iso: Int,
